@@ -384,10 +384,12 @@ def _mix_to_mp3(
                 "error",
                 "-i",
                 tmp_wav,
+                "-ar",
+                "44100",
                 "-codec:a",
                 "libmp3lame",
                 "-b:a",
-                "192k",
+                "128k",
                 mp3_out,
             ],
             check=True,
@@ -434,9 +436,13 @@ def convert(
     out_name = (
         f"{cache_key}_{model_tag}_k{key_shift_int}_{uvr_tag}"
         f"_v{float(vocal_vol):+.1f}_i{float(inst_vol):+.1f}"
-        f"_r{float(reverb_intensity):.1f}_d{float(delay_intensity):.1f}.mp3"
+        f"_r{float(reverb_intensity):.1f}_d{float(delay_intensity):.1f}_128k.mp3"
     )
     mp3_out = os.path.join(OUT_DIR, out_name)
+
+    if os.path.isfile(mp3_out) and os.path.getsize(mp3_out) > 64 * 1024:
+        _log(f"/convert CACHE HIT in {time.perf_counter()-t_total:.2f}s -> {mp3_out}")
+        return mp3_out
 
     _log(
         f"/convert start: song={song_id} model={chosen_name} key={key_shift_int} "

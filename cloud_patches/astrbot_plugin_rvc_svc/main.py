@@ -178,42 +178,94 @@ class MusicPlugin(Star):
                 )
 
         # voice_also 打开时，卡片发成功也照样补发音频
-        # 注意：QQ 语音(Record/SILK)不支持超过 60s 的整首歌曲，发 3~5 分钟语音会导致 NapCat 超时掉线；
-        # 因此 OneBot(aiocqhttp) 下优先以无损立体声 MP3 文件(upload_private_file / upload_group_file)直发，QQ 内可直接点击播放与保存！
+        # 注意：1) QQ 语音(Record/SILK)不支持整首 3~5 分钟歌曲；
+        #       2) 低内存云服务器上禁止用 base64:// 塞进 WebSocket（8MB JSON 会瞬间触发 Swap/卡死）。
+        # 因此在 AstrBot 容器内起一个用完即关的 64KB 流式临时 HTTP 端点，让 NapCat 走 Docker 内网回环直接拉取 MP3，
+        # WebSocket 里只发 ~60 字节的 URL，峰值内存 < 128 KB！
         send_voice = (not sent_as_card) or bool(self.config.get("voice_also", False))
         try:
             if send_voice:
                 sent_as_file = False
                 if self._supports_music_card(event) and hasattr(event, "bot") and hasattr(event.bot, "api"):
                     try:
-                        import base64 as _b64, re as _re
+                        import re as _re, secrets as _secrets, socket as _socket
                         raw_title = (song or {}).get("name") or "AI翻唱"
                         raw_voice = (voice_name or "神户小鸟").strip()
                         safe_title = _re.sub(r'[\\/:*?"<>|\r\n]+', "_", str(raw_title)).strip(" ._") or "AI翻唱"
                         safe_voice = _re.sub(r'[\\/:*?"<>|\r\n]+', "_", str(raw_voice)).strip(" ._") or "神户小鸟"
                         ext = os.path.splitext(result_path)[1] or ".mp3"
                         fname = f"{safe_title}_{safe_voice}翻唱{ext}"
-                        with open(result_path, "rb") as _rf:
-                            b64_data = _b64.b64encode(_rf.read()).decode("ascii")
-                        file_uri = f"base64://{b64_data}"
-                        if event.is_private_chat():
-                            await event.bot.api.call_action(
-                                "upload_private_file",
-                                user_id=str(event.get_sender_id()),
-                                file=file_uri,
-                                name=fname,
-                            )
-                        else:
-                            await event.bot.api.call_action(
-                                "upload_group_file",
-                                group_id=str(event.get_group_id()),
-                                file=file_uri,
-                                name=fname,
-                            )
-                        sent_as_file = True
-                        logger.info(f"翻唱 MP3 文件发送成功: {fname}")
+                        file_size = os.path.getsize(result_path)
+                        token = _secrets.token_hex(8)
+                        expected_path = f"/{token}/cover{ext}"
+
+                        async def _stream_mp3(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+                            try:
+                                req_line = await asyncio.wait_for(reader.readline(), timeout=15)
+                                while True:
+                                    hdr = await asyncio.wait_for(reader.readline(), timeout=10)
+                                    if not hdr or hdr in (b"\r\n", b"\n"):
+                                        break
+                                parts = req_line.decode("latin1", errors="ignore").split()
+                                method = parts[0].upper() if parts else "GET"
+                                target = parts[1].split("?", 1)[0] if len(parts) > 1 else ""
+                                if target != expected_path:
+                                    writer.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                                    await writer.drain()
+                                    return
+                                resp_hdr = (
+                                    "HTTP/1.1 200 OK\r\n"
+                                    "Content-Type: audio/mpeg\r\n"
+                                    f"Content-Length: {file_size}\r\n"
+                                    "Connection: close\r\n\r\n"
+                                ).encode("ascii")
+                                writer.write(resp_hdr)
+                                await writer.drain()
+                                if method != "HEAD":
+                                    with open(result_path, "rb") as _rf:
+                                        while True:
+                                            chunk = _rf.read(65536)
+                                            if not chunk:
+                                                break
+                                            writer.write(chunk)
+                                            await writer.drain()
+                            except Exception as _se:
+                                logger.debug(f"内网临时音频流结束: {_se}")
+                            finally:
+                                try:
+                                    writer.close()
+                                    await writer.wait_closed()
+                                except Exception:
+                                    pass
+
+                        srv = await asyncio.start_server(_stream_mp3, host="0.0.0.0", port=0)
+                        try:
+                            port = srv.sockets[0].getsockname()[1]
+                            my_ip = _socket.gethostbyname(_socket.gethostname())
+                            file_url = f"http://{my_ip}:{port}{expected_path}"
+                            t_up = time.perf_counter()
+                            logger.info(f"零Base64内网直传 MP3 ({file_size/1024/1024:.2f} MB) -> NapCat: {file_url}")
+                            if event.is_private_chat():
+                                await event.bot.api.call_action(
+                                    "upload_private_file",
+                                    user_id=str(event.get_sender_id()),
+                                    file=file_url,
+                                    name=fname,
+                                )
+                            else:
+                                await event.bot.api.call_action(
+                                    "upload_group_file",
+                                    group_id=str(event.get_group_id()),
+                                    file=file_url,
+                                    name=fname,
+                                )
+                            sent_as_file = True
+                            logger.info(f"翻唱 MP3 文件发送成功: {fname} (耗时 {time.perf_counter()-t_up:.1f}s)")
+                        finally:
+                            srv.close()
+                            await srv.wait_closed()
                     except Exception as file_err:
-                        logger.warning(f"MP3 文件发送失败，回退语音发送: {file_err}")
+                        logger.warning(f"MP3 内网直传失败，回退语音发送: {file_err}")
                 if not sent_as_file:
                     await event.send(event.chain_result([Record(file=result_path)]))
         except Exception:
