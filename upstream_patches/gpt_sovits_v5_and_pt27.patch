@@ -1,0 +1,75 @@
+﻿diff --git a/tools/uvr5/bsroformer.py b/tools/uvr5/bsroformer.py
+index ddcbfa7..19e6dc2 100644
+--- a/tools/uvr5/bsroformer.py
++++ b/tools/uvr5/bsroformer.py
+@@ -292,7 +292,7 @@ class Roformer_Loader:
+ 
+         print("Detected model type: {}".format(self.model_type))
+         model = self.get_model_from_config()
+-        state_dict = torch.load(model_path, map_location="cpu")
++        state_dict = torch.load(model_path, map_location="cpu", weights_only=False)
+         model.load_state_dict(state_dict)
+ 
+         if is_half == False:
+diff --git a/tools/uvr5/vr.py b/tools/uvr5/vr.py
+index 45429cc..e964b71 100644
+--- a/tools/uvr5/vr.py
++++ b/tools/uvr5/vr.py
+@@ -31,7 +31,7 @@ class AudioPre:
+         }
+         mp = ModelParameters("%s/lib/lib_v5/modelparams/4band_v2.json" % parent_directory)
+         model = Nets.CascadedASPPNet(mp.param["bins"] * 2)
+-        cpk = torch.load(model_path, map_location="cpu")
++        cpk = torch.load(model_path, map_location="cpu", weights_only=False)
+         model.load_state_dict(cpk)
+         model.eval()
+         if is_half:
+@@ -203,7 +203,7 @@ class AudioPreDeEcho:
+         mp = ModelParameters("%s/lib/lib_v5/modelparams/4band_v3.json" % parent_directory)
+         nout = 64 if "DeReverb" in model_path else 48
+         model = CascadedNet(mp.param["bins"] * 2, nout)
+-        cpk = torch.load(model_path, map_location="cpu")
++        cpk = torch.load(model_path, map_location="cpu", weights_only=False)
+         model.load_state_dict(cpk)
+         model.eval()
+         if is_half:
+diff --git a/webui.py b/webui.py
+index 744a888..6ec8709 100644
+--- a/webui.py
++++ b/webui.py
+@@ -1,7 +1,7 @@
+ import os
+ import sys
+ 
+-os.environ["version"] = version = "v2Pro"
++os.environ["version"] = version = os.environ.get("version", "v5dev")
+ now_dir = os.getcwd()
+ sys.path.insert(0, now_dir)
+ import warnings
+@@ -1288,7 +1288,7 @@ def switch_version(version_):
+             "value": False if not if_force_ckpt else True,
+             "interactive": True if not if_force_ckpt else False,
+         },
+-        {"__type__": "update", "interactive": True, "value": False},
++        {"__type__": "update", "interactive": True, "value": version in {"v5dev", "v5turbo"}},
+         {"__type__": "update", "visible": True if version in v3v4set else False},
+     )  # {'__type__': 'update', "interactive": False if version in v3v4set else True, "value": False}, \ ####batch infer
+ 
+@@ -1498,7 +1498,7 @@ with gr.Blocks(title="GPT-SoVITS WebUI", analytics_enabled=False, js=js, css=css
+                         version_checkbox = gr.Radio(
+                             label=i18n("训练模型的版本"),
+                             value=version,
+-                            choices=["v2", "v2Pro", "v2ProPlus", "v4"],
++                            choices=["v2", "v2Pro", "v2ProPlus", "v4", "v5dev", "v5turbo"],
+                             scale=5,
+                         )
+             with gr.Accordion(label=i18n("预训练模型路径"), open=False):
+@@ -1886,7 +1886,7 @@ with gr.Blocks(title="GPT-SoVITS WebUI", analytics_enabled=False, js=js, css=css
+                 with gr.Row(equal_height=True):
+                     with gr.Row():
+                         batched_infer_enabled = gr.Checkbox(
+-                            label=i18n("启用并行推理版本"), value=False, interactive=True, show_label=True
++                            label=i18n("启用并行推理版本"), value=(version in {"v5dev", "v5turbo"}), interactive=True, show_label=True
+                         )
+                         open_tts = gr.Button(
+                             value=process_info(process_name_tts, "open"), variant="primary", visible=True

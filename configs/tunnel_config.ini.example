@@ -1,0 +1,23 @@
+# ============================================================
+# SSH Reverse Tunnel Config Template (Local GPU <-> Cloud Server)
+# ============================================================
+# Copy this file to d:\Codex\teliboka\tunnel_config.ini and fill in your values.
+SERVER_HOST=YOUR_CLOUD_SERVER_IP
+SERVER_USER=root
+SERVER_PORT=22
+
+# Path to your passwordless SSH private key (generated via ssh-keygen -t ed25519)
+# Example: C:\Users\YOUR_USER\.ssh\kotori_server_ed25519
+SSH_KEY=
+
+# Remote bind address on the cloud server:
+#   - 172.17.0.1 : Recommended for Docker bridge AstrBot (private, blocked from public internet)
+#                  Requires `GatewayPorts clientspecified` in /etc/ssh/sshd_config
+#   - 127.0.0.1  : Only if AstrBot runs directly on host network (--network host)
+REMOTE_BIND=172.17.0.1
+
+# Forwarded ports:
+#   9880 = Kotori GPT-SoVITS v5dev TTS API
+#   7860 = Kotori RVC v2 48kHz Singing Cover API
+TTS_PORT=9880
+RVC_PORT=7860
