@@ -145,18 +145,31 @@ class GPTSoVITSPlugin(Star):
         await self.client.close()
 
     @staticmethod
+    def _cleanup_cloud_copy(res: GSVRequestResult | None) -> None:
+        """Remove local cloud disk copy after sending voice to save cloud storage."""
+        if not res or not getattr(res, "file_path", None):
+            return
+        try:
+            import os
+            if os.path.isfile(res.file_path):
+                os.remove(res.file_path)
+        except Exception as err:
+            logger.debug(f"[GSV] 清理云端语音副本失败: {err}")
+
+    @staticmethod
     def _to_record(res: GSVRequestResult) -> Record:
+        # Prefer in-memory base64 for short TTS clips (~150KB) so cloud disk copy can be deleted immediately
+        if res.data:
+            b64 = base64.b64encode(res.data).decode()
+            return Record.fromBase64(b64)
+
         if res.file_path:
             try:
                 return Record.fromFileSystem(res.file_path)
             except Exception:
-                logger.warning(f"[GSV-Kotori] 无法读取文件：{res.file_path}, 改用 base64")
+                logger.warning(f"[GSV] 无法读取文件：{res.file_path}")
 
-        if not res.data:
-            raise ValueError("无法获取结果数据")
-
-        b64 = base64.b64encode(res.data).decode()
-        return Record.fromBase64(b64)
+        raise ValueError("无法获取结果数据")
 
     def _extract_plain_text(self, chain: list, source: str) -> str | None:
         cfg = self.cfg.auto
@@ -284,7 +297,8 @@ class GPTSoVITSPlugin(Star):
                     await event.send(event.chain_result([rec]))
                 elif orig_send is not None and session is not None and chain_cls is not None:
                     await orig_send(session, chain_cls([rec]))
-                logger.info(f"[GSV-Kotori][{source}] 日文语音发送成功 ({res.size} bytes)")
+                logger.info(f"[GSV][{source}] 日文语音发送成功 ({res.size} bytes)，已清理云端副本")
+                self._cleanup_cloud_copy(res)
             except Exception as e:
                 logger.error(f"[GSV-Kotori][{source}] 日文语音后台任务异常: {e}", exc_info=True)
 
@@ -340,7 +354,9 @@ class GPTSoVITSPlugin(Star):
             yield event.plain_result(res.error)
             return
 
-        yield event.chain_result([self._to_record(res)])
+        rec = self._to_record(res)
+        self._cleanup_cloud_copy(res)
+        yield event.chain_result([rec])
 
     @filter.command("重启GSV", alias={"重启gsv"}, priority=100)
     async def tts_control(self, event: AstrMessageEvent):
@@ -372,5 +388,6 @@ class GPTSoVITSPlugin(Star):
                 return res.error
             seg = self._to_record(res)
             await event.send(event.chain_result([seg]))
+            self._cleanup_cloud_copy(res)
         except Exception as e:
             return str(e)

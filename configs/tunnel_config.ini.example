@@ -1,13 +1,15 @@
 # ============================================================
 # SSH Reverse Tunnel Config Template (Local GPU <-> Cloud Server)
 # ============================================================
-# Copy this file to d:\Codex\teliboka\tunnel_config.ini and fill in your values.
+# Tip: You can also configure this visually inside Voice Studio ->
+#      "Bot 面板与云端 -> 服务器绑定设置" (auto-generates this file!).
+# Or manually copy to <project_root>/tunnel_config.ini and fill in:
 SERVER_HOST=YOUR_CLOUD_SERVER_IP
 SERVER_USER=root
 SERVER_PORT=22
 
-# Path to your passwordless SSH private key (generated via ssh-keygen -t ed25519)
-# Example: C:\Users\YOUR_USER\.ssh\kotori_server_ed25519
+# Path to your passwordless SSH private key (generated via Voice Studio or ssh-keygen -t ed25519)
+# Example: C:\Users\YOUR_USER\.ssh\voice_studio_ed25519
 SSH_KEY=
 
 # Remote bind address on the cloud server:
@@ -17,7 +19,7 @@ SSH_KEY=
 REMOTE_BIND=172.17.0.1
 
 # Forwarded ports:
-#   9880 = Kotori GPT-SoVITS v5dev TTS API
-#   7860 = Kotori RVC v2 48kHz Singing Cover API
+#   9880 = GPT-SoVITS v5dev TTS API
+#   7860 = RVC v2 48kHz Singing Cover API
 TTS_PORT=9880
 RVC_PORT=7860

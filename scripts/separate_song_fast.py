@@ -11,7 +11,8 @@ import numpy as np
 import soundfile as sf
 import torch
 
-UVR_DIR = r"d:\Codex\teliboka\GPT-SoVITS\tools\uvr5"
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+UVR_DIR = os.path.join(ROOT_DIR, "GPT-SoVITS", "tools", "uvr5")
 WEIGHT_DIR = os.path.join(UVR_DIR, "uvr5_weights")
 sys.path.insert(0, UVR_DIR)
 

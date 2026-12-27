@@ -2,6 +2,7 @@
 import os
 import asyncio
 import shutil
+import tempfile
 import time
 from datetime import datetime
 import traceback
@@ -163,6 +164,35 @@ class MusicPlugin(Star):
         except Exception:
             return False
 
+    @staticmethod
+    def _cleanup_temp_audio(result_path: str | None) -> None:
+        """Remove uploaded cover copy and its /tmp/gradio/<hash> dir immediately after send."""
+        if not result_path:
+            return
+        try:
+            abs_p = os.path.abspath(result_path)
+            if os.path.isfile(abs_p):
+                os.remove(abs_p)
+            parent = os.path.dirname(abs_p)
+            gradio_root = os.path.abspath(os.path.join(tempfile.gettempdir(), "gradio"))
+            if parent.startswith(gradio_root + os.sep) and parent != gradio_root:
+                shutil.rmtree(parent, ignore_errors=True)
+            # Sweep any stale /tmp/gradio/* entries older than 30 minutes
+            if os.path.isdir(gradio_root):
+                cutoff = time.time() - 1800
+                for entry in os.listdir(gradio_root):
+                    ep = os.path.join(gradio_root, entry)
+                    try:
+                        if os.path.getmtime(ep) < cutoff:
+                            if os.path.isdir(ep):
+                                shutil.rmtree(ep, ignore_errors=True)
+                            else:
+                                os.remove(ep)
+                    except OSError:
+                        pass
+        except Exception as err:
+            logger.debug(f"清理云端临时翻唱副本异常: {err}")
+
     async def _send_result_audio(self, event: AstrMessageEvent, result_path: str, song: dict | None = None,
                                  voice_name: str = ""):
         sent_as_card = False
@@ -190,9 +220,9 @@ class MusicPlugin(Star):
                     try:
                         import re as _re, secrets as _secrets, socket as _socket
                         raw_title = (song or {}).get("name") or "AI翻唱"
-                        raw_voice = (voice_name or "神户小鸟").strip()
+                        raw_voice = (voice_name or "AI歌手").strip()
                         safe_title = _re.sub(r'[\\/:*?"<>|\r\n]+', "_", str(raw_title)).strip(" ._") or "AI翻唱"
-                        safe_voice = _re.sub(r'[\\/:*?"<>|\r\n]+', "_", str(raw_voice)).strip(" ._") or "神户小鸟"
+                        safe_voice = _re.sub(r'[\\/:*?"<>|\r\n]+', "_", str(raw_voice)).strip(" ._") or "AI歌手"
                         ext = os.path.splitext(result_path)[1] or ".mp3"
                         fname = f"{safe_title}_{safe_voice}翻唱{ext}"
                         file_size = os.path.getsize(result_path)
@@ -271,11 +301,7 @@ class MusicPlugin(Star):
         except Exception:
             logger.error(traceback.format_exc())
         finally:
-            if os.path.isfile(result_path):
-                try:
-                    os.remove(result_path)
-                except OSError as error:
-                    logger.error(f"删除临时文件失败: {error}")
+            self._cleanup_temp_audio(result_path)
 
     async def _send_music_card(self, event: AstrMessageEvent, result_path: str, song: dict, voice_name: str = ""):
         """上传 -> 签名 -> 发卡片；任何一步失败都抛异常，由调用方回退。"""
@@ -749,6 +775,4 @@ class MusicPlugin(Star):
             else:
                 await event.send(event.plain_result(f"生成时发生严重错误: {e}"))
         finally:
-            if result_path and os.path.isfile(result_path):
-                try: os.remove(result_path)
-                except OSError as e: logger.error(f"删除临时文件失败: {e}")
+            self._cleanup_temp_audio(result_path)

@@ -1,24 +1,36 @@
-# 神户小鸟（Kotori）QQ Bot AI 语音 + 点歌翻唱全链路工作流
+# Voice Studio × AstrBot + NapCat AI 语音与点歌翻唱全链路方案
 
-> **云端轻量 QQ Bot（AstrBot + NapCat Docker） × 本地 GPU 算力（RTX 4060 8GB）**
+> **本地一体化桌面工作台（Voice Studio） × 云端轻量 QQ Bot（AstrBot + NapCat Docker） × 本地 GPU 算力（8GB 显卡友好）**
 >
-> 一套面向个人部署的二次元角色语音与 AI 翻唱完整工程方案：以 Key 社《Rewrite》女主角 **神户小鸟（かんべ ことり，CV：斋藤千和）** 为声线核心，集成 **GPT-SoVITS v5dev 48 kHz 实时日文语音合成**、**自训练 48 kHz RVC v2 专属翻唱模型**、**3-Pass UVR5 人声分离 + 专业母带混音**、**免密自动重连 SSH 反向隧道** 以及 **考据级小鸟 Bot 人设规范**。
+> 一套面向个人与多角色部署的 AI 角色语音合成与点歌翻唱完整工程方案（内置神户小鸟 V2 声线预设与森系玻璃拟态界面）：集成 **Voice Studio 无黑框本地中控台**、**内嵌 AstrBot & NapCat 管理面板**、**GPT-SoVITS v5dev 48 kHz 实时语音合成**、**RVC v2 48 kHz 翻唱与向导式模型训练**、**本地曲库智能秒传 + 云端发完即删副本**、**云端存储/日志一键安全清理** 与 **新用户 3 分钟自助绑定服务器向导**。
 
 ---
 
-## 一、核心特性
+## 零、Voice Studio 一体化本地桌面软件（推荐入口）
 
-1. **中文回复 + 纯假名日文小鸟语音（双气泡体验）**
-   - QQ 聊天秒回中文文字，后台异步通过 LLM 翻译为**零汉字纯平假名 + 片假名日文台词**（彻底避免 Open JTalk 汉字错读，内置《Rewrite》专有名词词表：`神户小鸟 → かんべことり`、`瑚太朗 → こたろう`、`风祭 → かざまつり` 等）。
-   - 调用本地 RTX 4060 的 **GPT-SoVITS v5dev（48 kHz，CUDA Graph + FlashAttention）**，按语义自动匹配 4 套官方干声参考音频（`daily` / `gentle` / `playful` / `tease`），紧跟中文消息下方发出日语语音气泡。
-   - 自动过滤报错堆栈与 `/rvc` 点歌菜单提示，避免小鸟朗读系统提示；兼容 `astrbot_plugin_splitter` / `angel_heart` / `group_chat_plus` 等多插件生态（内置 12 秒去重）。
+双击项目根目录的 **`Start_Voice_Studio.vbs`**（零黑框独立窗口，基于 `127.0.0.1:8860` FastAPI + React，待机 0 VRAM）即可一站式控制全部流程：
+
+1. **新用户零门槛绑定自己的服务器**：首次在全新机器启动时，软件自动弹出「绑定我的云服务器」向导，支持**一键生成免密 Ed25519 SSH 密钥**、**测试连接并自动探测 AstrBot/NapCat Docker 容器名**、一键复制云端 `GatewayPorts` 与防火墙规则，配置仅保存于本机 `studio_data/server_config.json`（已被 `.gitignore` 严格隔离，绝不上传 GitHub）。
+2. **内嵌集成 AstrBot 与 NapCat 面板**：SSH 双向隧道自动加密转发 `127.0.0.1:16185 -> 6185 (AstrBot)` 与 `127.0.0.1:16099 -> 6099 (NapCat)`，无需在云服务器公网暴露管理端口，即可直接在软件内操作两个后台，并支持一键复制 NapCat 登录 Token 与查看容器日志。
+3. **实时音频监控 & 真实歌名成品库**：实时捕获 9880 说话音频与 7860 翻唱进度；自动将网易云/B站编号解析为**真实歌名与歌手**（支持行内改名与 5 秒免重跑 RVC 重混）；支持**本地曲库优先秒传**（相同曲目免下载、免分离、免推理直接上传）与**云端发完即删服务器副本**（大幅节省云服务器空间）。
+4. **云端磁盘与日志安全清理**：一键扫描云端 `/tmp/gradio` 临时副本、TTS 缓存、AstrBot 临时图片、NapCat 日志缓存、Docker `*-json.log` 与 `journalctl` 归档日志，勾选后安全清理（绝不触碰配置、数据库与 QQ 登录态）。
+5. **向导式 4 步模型训练室**：针对 RVC v2 歌唱模型提供「① 素材准备与智能体检 → ② 三套场景预设一键配参 → ③ 8GB 显存守卫与实时 Loss 盯盘 → ④ 一键上架 7860 与同步云端」全闭环引导，并内置 GPT-SoVITS v5 说话模型 4 步微调指南。
+
+---
+
+## 一、核心技术特性
+
+1. **中文回复 + 纯假名日文角色语音（双气泡体验）**
+   - QQ 聊天秒回中文文字，后台异步通过 LLM 翻译为**零汉字纯平假名 + 片假名日文台词**（彻底避免 Open JTalk 汉字错读，并支持在 Voice Studio「角色与词典」中热编辑词表与一键同步云端）。
+   - 调用本地 **GPT-SoVITS v5dev（48 kHz，CUDA Graph + FlashAttention）**，按语义自动匹配多情绪参考干声（`daily` / `gentle` / `playful` / `tease`），紧跟中文消息下方发出日语语音；云端发送成功后立即清除服务器本地临时音频副本。
+   - 自动过滤报错堆栈与 `/rvc` 点歌菜单提示，避免朗读系统提示；兼容 `astrbot_plugin_splitter` / `angel_heart` / `group_chat_plus` 等多插件生态（内置 12 秒去重）。
 
 2. **QQ 群/私聊点歌 AI 翻唱（网易云音乐 + B 站视频/BV 号）**
-   - 在 QQ 内发送 `/rvc 歌名` 或 `/rvcb 关键词/BV号` 即可全自动完成：**多源无损/高清音频下载 → UVR5 人声分离 → 小鸟 48 kHz RVC v2 推理 → 48 kHz 专业混音压制 MP3 → 回传 QQ 语音**。
-   - 内置双音色预设：
-     - `Kotori_V2_Pro.pth`（**神户小鸟·高还原**，`index_rate=0.75`，音色贴合度高，适合流行/动漫曲）
-     - `Kotori_V2_Soft.pth`（**神户小鸟·自然抒情**，`index_rate=0.60`，咬字过渡更柔滑，适合慢歌抒情曲）
-   - 支持双分离引擎与混音控制：默认极速低显存 **`VR-HP5 + DeEchoDeReverb`**（~15 秒），命令末尾加 `msst` 可一键切换录音室级 **3-Pass `BS-RoFormer Viperx 1297 + DeEchoDeReverb + HP5 主唱/和声分离`**；支持 `-12 ~ +12` 升降调与 `大混响` 模式；同一首歌干声/伴奏自动缓存复用。
+   - 在 QQ 内发送 `/rvc 歌名` 或 `/rvcb 关键词/BV号` 即可全自动完成：**本地成品曲库智能检索（命中直接秒传） → 多源音频下载 → 3-Pass BS-RoFormer 人声分离 → 48 kHz RVC v2 推理 → 防削波 48 kHz 192k 混音压制 MP3 → 零 Base64 Docker 内网流式上传 QQ 文件 → 自动清理云端临时副本**。
+   - 内置双音色预设（默认提供神户小鸟 V2 声线，也可在训练室上架任意自定义角色模型）：
+     - `Kotori_V2_Pro.pth`（高还原，`index_rate=0.70, protect=0.38`）
+     - `Kotori_V2_Soft.pth`（自然抒情，`index_rate=0.55, protect=0.42`）
+   - 默认使用录音室级 **3-Pass `MSST BS-Roformer`（BS-RoFormer Viperx 1297 + DeEchoDeReverb + HP5 主唱/和声分离）**，配合 `ceiling=0.78` 防削波母带限幅与 `48 kHz 192 kbps -q:a 0` LAME 压制，彻底消除伴奏泄漏与爆音雪花噪点。
 
 3. **8 GB 显存双服务安全共存架构**
    - `9880` 端口（GPT-SoVITS v5dev）常驻显存（~4.4 GB）保证聊天语音秒级响应。
@@ -114,8 +126,8 @@ Kotori-QQBot-Voice-Suite/
 本工作流将 **GPT-SoVITS v5** 与 **Applio RVC v2** 拆分为两个独立 Conda 环境（两者对 `numpy` / `transformers` / `gradio` 版本要求不同）：
 
 ```powershell
-# 1) 克隆主仓库（默认工作目录假设为 d:\Codex\teliboka）
-cd d:\Codex\teliboka
+# 1) 克隆主仓库（默认工作目录假设为 <项目根目录>）
+cd <项目根目录>
 git clone https://github.com/RVC-Boss/GPT-SoVITS.git
 git clone https://github.com/xyer2233-svg/Rewrite-Kotori-GPT-SoVITS-v5.git
 git clone https://github.com/IAHispano/Applio.git Applio-RVC
@@ -123,17 +135,17 @@ git clone https://github.com/IAHispano/Applio.git Applio-RVC
 # 2) 创建 GPTSoVits 环境（Python 3.12 + PyTorch 2.7.1 cu128 + FlashAttention 2.8.3 + Gradio 4.44.1）
 conda create -n GPTSoVits python=3.12 -y
 conda activate GPTSoVits
-cd d:\Codex\teliboka\GPT-SoVITS
+cd <项目根目录>\GPT-SoVITS
 pip install torch==2.7.1 torchaudio==2.7.1 --index-url https://download.pytorch.org/whl/cu128
 pip install -r extra-req.txt --no-deps
 pip install -r requirements_py312_win_cu128_overseas.txt
 # 应用上游补丁（添加 v5dev/v5turbo 选项 + 修复 PyTorch 2.7 UVR5 torch.load weights_only=False）
-git apply d:\Codex\teliboka\Kotori-QQBot-Voice-Suite\upstream_patches\gpt_sovits_v5_and_pt27.patch
+git apply <项目根目录>\Kotori-QQBot-Voice-Suite\upstream_patches\gpt_sovits_v5_and_pt27.patch
 
 # 3) 创建 ApplioRVC 环境（Python 3.12 + PyTorch cu128 + RMVPE + ContentVec）
 conda create -n ApplioRVC python=3.12 -y
 conda activate ApplioRVC
-cd d:\Codex\teliboka\Applio-RVC
+cd <项目根目录>\Applio-RVC
 pip install -r requirements.txt
 python core.py prerequisites --pretraineds-hifigan --models --no-exe
 ```
@@ -155,8 +167,8 @@ python core.py prerequisites --pretraineds-hifigan --models --no-exe
 ### 4. 配置 SSH 免密反向隧道
 1. 在本地 PowerShell 生成专用无口令密钥（用于自动重连）：
    ```powershell
-   ssh-keygen -t ed25519 -N '""' -C "kotori-rtx4060-tunnel" -f "$env:USERPROFILE\.ssh\kotori_server_ed25519"
-   Get-Content "$env:USERPROFILE\.ssh\kotori_server_ed25519.pub"
+   ssh-keygen -t ed25519 -N '""' -C "kotori-rtx4060-tunnel" -f "$env:USERPROFILE\.ssh\voice_studio_ed25519"
+   Get-Content "$env:USERPROFILE\.ssh\voice_studio_ed25519.pub"
    ```
 2. 复制 `configs/tunnel_config.ini.example` 为工作区根目录的 `tunnel_config.ini`，填入云服务器 IP、`SERVER_USER` 和 `SSH_KEY` 路径。
 3. 将 `cloud_patches/setup_cloud_server.sh` 上传到云服务器并执行（把上面输出的公钥作为第一个参数传入）：
@@ -165,7 +177,7 @@ python core.py prerequisites --pretraineds-hifigan --models --no-exe
    ```
 4. 在本地验证免密连通：
    ```powershell
-   ssh -i "$env:USERPROFILE\.ssh\kotori_server_ed25519" -o BatchMode=yes root@你的服务器IP "echo OK"
+   ssh -i "$env:USERPROFILE\.ssh\voice_studio_ed25519" -o BatchMode=yes root@你的服务器IP "echo OK"
    ```
 
 ### 5. 云端 AstrBot 插件安装与配置
@@ -251,7 +263,7 @@ python core.py prerequisites --pretraineds-hifigan --models --no-exe
 5. **低配云服务器注意事项**
    - 若同时启用了 `LivingMemory` 等记忆插件，请尽量直接在 QQ 端测试，避免用 AstrBot Web Chat 连续压测导致小内存/双核服务器 CPU 飙满。
 6. **路径适配说明**
-   - 若将本项目迁移到非 `d:\Codex\teliboka` 路径或不同的 Anaconda 安装目录，批量替换 `launchers/*.bat` 及 `scripts/run_kotori_*.py`、`scripts/separate_song_*.py`、`scripts/ssh_tunnel_watchdog.ps1` 中的根目录和 Python 解释器路径即可。
+   - 若将本项目迁移到非 `<项目根目录>` 路径或不同的 Anaconda 安装目录，批量替换 `launchers/*.bat` 及 `scripts/run_kotori_*.py`、`scripts/separate_song_*.py`、`scripts/ssh_tunnel_watchdog.ps1` 中的根目录和 Python 解释器路径即可。
 
 ---
 

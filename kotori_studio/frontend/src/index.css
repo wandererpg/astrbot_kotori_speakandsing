@@ -1,0 +1,106 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-canvas: #f4faf5;
+  --glass-bg: rgba(255, 255, 255, 0.74);
+  --glass-strong: rgba(255, 255, 255, 0.88);
+  --glass-border: rgba(47, 120, 76, 0.13);
+  --forest-main: #2f784c;
+  --ribbon-accent: #e07a5f;
+}
+
+body {
+  margin: 0;
+  color: #1b3626;
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(ellipse 68% 58% at 12% 8%, rgba(167, 224, 184, 0.42), transparent 62%),
+    radial-gradient(ellipse 56% 52% at 92% 14%, rgba(253, 212, 184, 0.36), transparent 58%),
+    radial-gradient(ellipse 62% 55% at 78% 92%, rgba(182, 232, 206, 0.34), transparent 62%),
+    radial-gradient(circle at 22% 85%, rgba(254, 235, 214, 0.32), transparent 52%);
+  background-attachment: fixed;
+  min-height: 100vh;
+}
+
+/* Frosted Botanical Glass Panels */
+.glass-card {
+  background: var(--glass-bg);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 8px 30px rgba(31, 78, 50, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  transition: box-shadow 0.22s ease, transform 0.22s ease, border-color 0.22s ease;
+}
+
+.glass-card-hover:hover {
+  border-color: rgba(47, 120, 76, 0.24);
+  box-shadow: 0 14px 36px rgba(31, 78, 50, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.glass-sidebar {
+  background: rgba(255, 255, 255, 0.68);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border-right: 1px solid rgba(47, 120, 76, 0.12);
+}
+
+/* Custom Botanical Range Input */
+input[type="range"].kotori-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(63, 148, 96, 0.25), rgba(224, 122, 95, 0.25));
+  outline: none;
+}
+
+input[type="range"].kotori-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #2f784c;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(47, 120, 76, 0.35);
+  cursor: pointer;
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+input[type="range"].kotori-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.16);
+  background: #e07a5f;
+}
+
+/* Refined Subtle Scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(47, 120, 76, 0.22);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(47, 120, 76, 0.4);
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-enter {
+  animation: fadeSlideUp 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}

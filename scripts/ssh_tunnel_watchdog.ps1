@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
-$cfgPath = 'd:\Codex\teliboka\tunnel_config.ini'
+$rootDir = Split-Path -Parent $PSScriptRoot
+$cfgPath = Join-Path $rootDir 'tunnel_config.ini'
 
 function Read-Ini($path) {
     $map = @{}

@@ -295,3 +295,159 @@ def fetch_song_audio(song_id: str) -> bytes:
         return content
 
     raise RuntimeError("All NetEase download sources failed -> " + " | ".join(problems))
+
+
+# ==================== Song Metadata Resolution & Title Normalization ====================
+
+_TITLE_ALIASES = {
+    "algernon": "アルジャーノン",
+    "todokanaikoi": "届かない恋",
+    "todokanai koi": "届かない恋",
+}
+
+_LOCAL_TITLE_PRETTY = [
+    (re.compile(r"algernon", re.I), "アルジャーノン (Algernon)", "ヨルシカ"),
+    (re.compile(r"todokanai[\s_-]*koi", re.I), "届かない恋", "冬馬かずさ"),
+]
+
+
+def normalize_title_key(title: str) -> str:
+    """Normalize a song title for cross-source local repository matching."""
+    s = str(title or "").strip()
+    if not s:
+        return ""
+    # First handle known local cover filenames cleanly
+    if "_" in s or s.lower().endswith((".mp3", ".wav", ".flac")):
+        pretty, _ = beautify_local_filename(s)
+        s = pretty
+    s = s.lower()
+    # Strip trailing artist part after " - " when comparing core title
+    if " - " in s:
+        s = s.split(" - ", 1)[0]
+    # Remove common parenthetical suffixes like (Cover), (重混), (vA ...), (feat. ...)
+    s = re.sub(r"[\(\[（【][^)\]）】]*[\)\]）】]", "", s)
+    s = re.sub(r"^\d+[a-z]?[_\-\s]+", "", s)
+    s = re.sub(r"(?:_?kotori_?cover|_?cover|_?remix|翻唱|重混|192k|128k|clean|pro|soft|index\d+|_v[ab](?=_|$))", "", s, flags=re.I)
+    s = re.sub(r"[\s\-_·.,!！?？'\"/\\:：]+", "", s)
+    return _TITLE_ALIASES.get(s, s)
+
+
+def beautify_local_filename(path_or_name: str) -> tuple[str, str]:
+    """Turn a local cover filename into a clean human-readable (title, artist)."""
+    stem = os.path.splitext(os.path.basename(path_or_name))[0]
+    for pat, pretty_name, artist in _LOCAL_TITLE_PRETTY:
+        if pat.search(stem):
+            ver = ""
+            m_ver = re.search(r"(v[AB])(?:_index(\d+))?", stem, re.I)
+            if m_ver:
+                vtag = m_ver.group(1)
+                idx = f" · idx 0.{m_ver.group(2).lstrip('0') or '0'}" if m_ver.group(2) else ""
+                ver = f" ({vtag}{idx})"
+            return f"{pretty_name}{ver}", artist
+
+    cleaned = re.sub(r"^\d+[a-z]?[_\-\s]+", "", stem, flags=re.I)
+    cleaned = re.sub(r"_(?:192k_clean|128k|clean)$", "", cleaned, flags=re.I)
+    cleaned = cleaned.replace("_", " ").strip()
+    return (cleaned or stem), ""
+
+
+def _load_meta_cache(cache_file: str | None) -> dict:
+    if cache_file and os.path.isfile(cache_file):
+        try:
+            data = json.load(open(cache_file, "r", encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {}
+
+
+def _save_meta_cache(cache_file: str | None, data: dict) -> None:
+    if not cache_file:
+        return
+    try:
+        os.makedirs(os.path.dirname(cache_file), exist_ok=True)
+        tmp = cache_file + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, cache_file)
+    except Exception:
+        pass
+
+
+def resolve_netease_batch(song_ids: list[str], cache_file: str | None = None) -> dict[str, dict]:
+    """Batch-fetch NetEase song titles and artists with disk caching."""
+    cache = _load_meta_cache(cache_file)
+    clean_ids = [str(s).strip() for s in song_ids if str(s).strip().isdigit()]
+    missing = [sid for sid in dict.fromkeys(clean_ids) if sid not in cache or not cache[sid].get("name")]
+
+    if missing:
+        # Query in chunks of 30
+        for i in range(0, len(missing), 30):
+            chunk = missing[i : i + 30]
+            try:
+                url = f"https://music.163.com/api/song/detail/?ids=[{','.join(chunk)}]"
+                payload = _get_json(url, timeout=10)
+                for song in payload.get("songs") or []:
+                    sid = str(song.get("id") or "")
+                    name = (song.get("name") or "").strip()
+                    artists = "/".join(
+                        a.get("name", "").strip()
+                        for a in (song.get("artists") or [])
+                        if a.get("name")
+                    )
+                    if sid and name:
+                        display = f"{name} - {artists}" if artists else name
+                        cache[sid] = {
+                            "song_id": sid,
+                            "name": name,
+                            "artists": artists,
+                            "display_title": display,
+                            "source": "netease",
+                        }
+            except Exception as err:
+                _log(f"[audio_source] NetEase metadata batch lookup warning: {err}")
+        _save_meta_cache(cache_file, cache)
+
+    return {sid: cache[sid] for sid in clean_ids if sid in cache}
+
+
+def resolve_song_metadata(song_id: str, cache_file: str | None = None) -> dict:
+    """Resolve real human-readable title/artist for NetEase ID, Bilibili BV/av, or local audio path."""
+    raw = str(song_id or "").strip()
+    if not raw:
+        return {"song_id": "", "name": "", "artists": "", "display_title": "未命名歌曲", "source": "unknown"}
+
+    # Local file or cover filename
+    if os.path.isfile(raw) or (not raw.isdigit() and not raw.lower().startswith(("bv", "av"))):
+        name, artist = beautify_local_filename(raw)
+        display = f"{name} - {artist}" if artist else name
+        return {"song_id": raw, "name": name, "artists": artist, "display_title": display, "source": "local"}
+
+    cache = _load_meta_cache(cache_file)
+    if raw in cache and cache[raw].get("name"):
+        return cache[raw]
+
+    if raw.isdigit():
+        res = resolve_netease_batch([raw], cache_file=cache_file)
+        if raw in res:
+            return res[raw]
+        return {"song_id": raw, "name": f"网易云 #{raw}", "artists": "", "display_title": f"网易云 #{raw}", "source": "netease"}
+
+    # Bilibili BV/av
+    try:
+        params = {"bvid": raw} if raw.lower().startswith("bv") else {"aid": raw[2:]}
+        info = _bili_get("https://api.bilibili.com/x/web-interface/view", params, timeout=10)
+        name = (info.get("title") or "").strip()
+        artist = ((info.get("owner") or {}).get("name") or "").strip()
+        if name:
+            display = f"{name} - {artist}" if artist else name
+            meta = {"song_id": raw, "name": name, "artists": artist, "display_title": display, "source": "bilibili"}
+            cache[raw] = meta
+            _save_meta_cache(cache_file, cache)
+            return meta
+    except Exception as err:
+        _log(f"[audio_source] Bilibili metadata lookup warning ({raw}): {err}")
+
+    return {"song_id": raw, "name": raw, "artists": "", "display_title": raw, "source": "bilibili"}
+

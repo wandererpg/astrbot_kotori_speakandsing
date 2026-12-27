@@ -7,8 +7,13 @@ import soundfile as sf
 import librosa
 import torch
 
-GSV_ROOT = r"d:\Codex\teliboka\GPT-SoVITS"
-OUT_DIR = r"d:\Codex\teliboka\kotori_rvc_dataset\raw"
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GSV_ROOT = os.path.join(ROOT_DIR, "GPT-SoVITS")
+OUT_DIR = os.path.join(ROOT_DIR, "kotori_rvc_dataset", "raw")
+if "--out-dir" in sys.argv:
+    _idx = sys.argv.index("--out-dir")
+    if _idx + 1 < len(sys.argv):
+        OUT_DIR = sys.argv[_idx + 1]
 os.makedirs(OUT_DIR, exist_ok=True)
 
 os.chdir(GSV_ROOT)
@@ -200,9 +205,9 @@ def copy_authentic_seeds():
         ("seed_ref_gentle.wav", os.path.join(REF_DIR, "KotoriV2_gentle_206208983.wav")),
         ("seed_ref_playful.wav", os.path.join(REF_DIR, "KotoriV2_playful_101600694.wav")),
         ("seed_ref_tease.wav", os.path.join(REF_DIR, "KotoriV2_tease_201400374.wav")),
-        ("seed_sample_ja01.wav", r"d:\Codex\teliboka\Rewrite-Kotori-GPT-SoVITS-v5\samples\ja_01_daily_cheerful.wav"),
-        ("seed_sample_ja03.wav", r"d:\Codex\teliboka\Rewrite-Kotori-GPT-SoVITS-v5\samples\ja_03_gentle_whisper.wav"),
-        ("seed_sample_zh01.wav", r"d:\Codex\teliboka\Rewrite-Kotori-GPT-SoVITS-v5\samples\zh_01_daily_cheerful.wav"),
+        ("seed_sample_ja01.wav", os.path.join(ROOT_DIR, 'Rewrite-Kotori-GPT-SoVITS-v5', 'samples', 'ja_01_daily_cheerful.wav')),
+        ("seed_sample_ja03.wav", os.path.join(ROOT_DIR, 'Rewrite-Kotori-GPT-SoVITS-v5', 'samples', 'ja_03_gentle_whisper.wav')),
+        ("seed_sample_zh01.wav", os.path.join(ROOT_DIR, 'Rewrite-Kotori-GPT-SoVITS-v5', 'samples', 'zh_01_daily_cheerful.wav')),
     ]
     total = 0.0
     for name, src in seeds:

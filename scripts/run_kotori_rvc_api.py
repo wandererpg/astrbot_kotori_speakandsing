@@ -18,6 +18,7 @@ VRAM-safe architecture for 8 GB RTX 4060 running alongside port 9880 TTS:
 
 import glob
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -25,6 +26,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import numpy as np
 import soundfile as sf
 import soxr
@@ -35,18 +37,51 @@ SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 
-from rvc_audio_source import fetch_song_audio, normalize_song_id
+from rvc_audio_source import (
+    fetch_song_audio,
+    normalize_song_id,
+    normalize_title_key,
+    resolve_song_metadata,
+)
 
-ROOT_DIR = r"d:\Codex\teliboka"
+ROOT_DIR = os.path.dirname(SCRIPTS_DIR)
 MODEL_DIR = os.path.join(ROOT_DIR, "Kotori_RVC_v2_Model")
 APPLIO_DIR = os.path.join(ROOT_DIR, "Applio-RVC")
-GSV_PYTHON = r"D:\Anaconda\envs\GPTSoVits\python.exe"
-APPLIO_PYTHON = r"D:\Anaconda\envs\ApplioRVC\python.exe"
+COVERS_DIR = os.path.join(ROOT_DIR, "covers")
+
+
+def _find_env_python(env_var: str, names: tuple[str, ...], fallback_sys: bool = False) -> str:
+    explicit = os.environ.get(env_var, "").strip()
+    if explicit and os.path.isfile(explicit):
+        return explicit
+    exe = "python.exe" if os.name == "nt" else "python"
+    cur_env = os.path.dirname(sys.executable) if os.name == "nt" else os.path.dirname(os.path.dirname(sys.executable))
+    roots = [
+        os.path.dirname(cur_env),
+        os.path.join(os.path.expanduser("~"), "anaconda3", "envs"),
+        os.path.join(os.path.expanduser("~"), "miniconda3", "envs"),
+        r"D:\Anaconda\envs",
+        r"C:\Anaconda3\envs",
+        r"C:\ProgramData\anaconda3\envs",
+    ]
+    for r in roots:
+        if not r or not os.path.isdir(r):
+            continue
+        for n in names:
+            cand = os.path.join(r, n, exe) if os.name == "nt" else os.path.join(r, n, "bin", exe)
+            if os.path.isfile(cand):
+                return cand
+    return sys.executable if fallback_sys else (shutil.which("python") or sys.executable)
+
+
+GSV_PYTHON = _find_env_python("STUDIO_GSV_PYTHON", ("GPTSoVits", "gpt-sovits", "gsv"), fallback_sys=True)
+APPLIO_PYTHON = _find_env_python("STUDIO_APPLIO_PYTHON", ("ApplioRVC", "applio", "rvc"), fallback_sys=False)
 
 CACHE_ROOT = os.path.join(ROOT_DIR, "rvc_api_cache")
 DL_DIR = os.path.join(CACHE_ROOT, "downloads")
 STEM_DIR = os.path.join(CACHE_ROOT, "stems")
 OUT_DIR = os.path.join(CACHE_ROOT, "outputs")
+META_JSON = os.path.join(CACHE_ROOT, "song_meta.json")
 for _d in (DL_DIR, STEM_DIR, OUT_DIR):
     os.makedirs(_d, exist_ok=True)
 
@@ -78,6 +113,23 @@ BUILTIN_PRESETS = {
 }
 
 _GPU_LOCK = threading.Lock()
+STUDIO_WEBHOOK_BASE = "http://127.0.0.1:8860/api/internal"
+
+
+def _post_studio_async(endpoint: str, payload: dict) -> None:
+    def _send():
+        try:
+            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            req = urllib.request.Request(
+                f"{STUDIO_WEBHOOK_BASE}/{endpoint}",
+                data=data,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            urllib.request.urlopen(req, timeout=0.6).close()
+        except Exception:
+            pass
+    threading.Thread(target=_send, daemon=True).start()
 
 
 def _log(msg: str) -> None:
@@ -407,6 +459,101 @@ def _mix_to_mp3(
     return mp3_out
 
 
+def _find_local_repo_hit(
+    song_id: str,
+    cache_key: str,
+    meta: dict,
+    chosen_name: str,
+    model_tag: str,
+    key_shift_int: int,
+    uvr_tag: str,
+    vocal_vol: float,
+    inst_vol: float,
+    reverb_intensity: float,
+    delay_intensity: float,
+    exact_mp3: str,
+) -> tuple[str | None, str]:
+    """Check local finished cover repository before downloading/separating/inferring.
+
+    Tier 1: Exact parameter match in OUT_DIR.
+    Tier 2: Same song_id + same model + same key_shift clean 192k cover in OUT_DIR (when default mix params).
+    Tier 3: Cross-source title match against local covers/ or OUT_DIR clean covers (e.g. different NetEase ID
+            for the same song, or hand-crafted covers in covers/).
+    """
+    if os.path.isfile(exact_mp3) and os.path.getsize(exact_mp3) > 64 * 1024:
+        return exact_mp3, "exact_cache"
+
+    is_default_mix = (
+        abs(float(vocal_vol or 0.0)) < 0.05
+        and abs(float(inst_vol or 0.0)) < 0.05
+        and abs(float(reverb_intensity if reverb_intensity is not None else 4.0) - 4.0) < 0.1
+        and abs(float(delay_intensity or 0.0)) < 0.05
+    )
+    if not is_default_mix:
+        return None, ""
+
+    # Tier 2: Same song_id + same model + same key_shift, prefer BS-RoFormer clean 192k
+    prefix = f"{cache_key}_{model_tag}_k{key_shift_int}_"
+    tier2_cands: list[str] = []
+    if os.path.isdir(OUT_DIR):
+        for fn in os.listdir(OUT_DIR):
+            if fn.startswith(prefix) and fn.endswith("_192k_clean.mp3"):
+                fp = os.path.join(OUT_DIR, fn)
+                if os.path.isfile(fp) and os.path.getsize(fp) > 64 * 1024:
+                    tier2_cands.append(fp)
+    if tier2_cands:
+        tier2_cands.sort(key=lambda p: ("_pro_" in os.path.basename(p), os.path.getmtime(p)), reverse=True)
+        return tier2_cands[0], "same_song_clean_repo"
+
+    # Tier 3: Cross-source normalized title match (only for key_shift == 0)
+    target_norm = normalize_title_key(meta.get("name") or "")
+    if not target_norm or len(target_norm) < 2:
+        return None, ""
+
+    model_family = model_tag.split("_")[0].lower()
+
+    # 3a) Check curated local covers/ directory (e.g. covers/Algernon_Kotori/, covers/TodokanaiKoi_Kotori/)
+    if key_shift_int == 0 and os.path.isdir(COVERS_DIR):
+        cover_hits: list[str] = []
+        for fp in glob.glob(os.path.join(COVERS_DIR, "*", "*.mp3")):
+            if not os.path.isfile(fp) or os.path.getsize(fp) < 64 * 1024:
+                continue
+            bn_low = os.path.basename(fp).lower()
+            dir_low = os.path.basename(os.path.dirname(fp)).lower()
+            if model_family and model_family not in bn_low and model_family not in dir_low:
+                continue
+            if normalize_title_key(os.path.splitext(os.path.basename(fp))[0]) == target_norm:
+                cover_hits.append(fp)
+        if cover_hits:
+            # Prefer vA over vB, then newest
+            cover_hits.sort(key=lambda p: ("_va_" in os.path.basename(p).lower(), os.path.getmtime(p)), reverse=True)
+            return cover_hits[0], "curated_covers_repo"
+
+    # 3b) Check OUT_DIR for another song_id with identical resolved song title & same model/key
+    if os.path.isfile(META_JSON) and os.path.isdir(OUT_DIR):
+        try:
+            meta_map = json.load(open(META_JSON, "r", encoding="utf-8"))
+        except Exception:
+            meta_map = {}
+        matching_ids = {
+            sid for sid, m in meta_map.items()
+            if isinstance(m, dict) and normalize_title_key(m.get("name") or "") == target_norm
+        }
+        title_cands: list[str] = []
+        for sid in matching_ids:
+            p2 = f"{sid}_{model_tag}_k{key_shift_int}_"
+            for fn in os.listdir(OUT_DIR):
+                if fn.startswith(p2) and fn.endswith("_192k_clean.mp3"):
+                    fp = os.path.join(OUT_DIR, fn)
+                    if os.path.isfile(fp) and os.path.getsize(fp) > 64 * 1024:
+                        title_cands.append(fp)
+        if title_cands:
+            title_cands.sort(key=lambda p: ("_pro_" in os.path.basename(p), os.path.getmtime(p)), reverse=True)
+            return title_cands[0], "title_match_repo"
+
+    return None, ""
+
+
 # ==================== Gradio /convert Handler ====================
 
 def convert(
@@ -425,6 +572,8 @@ def convert(
 
     song_id = normalize_song_id(str(song_name_src))
     cache_key = _safe_cache_key(song_id)
+    meta = resolve_song_metadata(song_id, cache_file=META_JSON)
+    display_title = meta.get("display_title") or song_id
 
     models = discover_models()
     if not models:
@@ -445,38 +594,118 @@ def convert(
     )
     mp3_out = os.path.join(OUT_DIR, out_name)
 
-    if os.path.isfile(mp3_out) and os.path.getsize(mp3_out) > 64 * 1024:
-        _log(f"/convert CACHE HIT in {time.perf_counter()-t_total:.2f}s -> {mp3_out}")
-        return mp3_out
+    repo_hit, hit_reason = _find_local_repo_hit(
+        song_id=song_id,
+        cache_key=cache_key,
+        meta=meta,
+        chosen_name=chosen_name,
+        model_tag=model_tag,
+        key_shift_int=key_shift_int,
+        uvr_tag=uvr_tag,
+        vocal_vol=vocal_vol,
+        inst_vol=inst_vol,
+        reverb_intensity=reverb_intensity,
+        delay_intensity=delay_intensity,
+        exact_mp3=mp3_out,
+    )
+    if repo_hit:
+        _log(f"/convert [LOCAL REPO HIT:{hit_reason}] in {time.perf_counter()-t_total:.2f}s -> {display_title} ({repo_hit})")
+        _post_studio_async("rvc-progress", {
+            "stage": "cache_hit",
+            "percent": 95,
+            "song_id": song_id,
+            "title": display_title,
+            "model_name": chosen_name,
+            "uvr_mode": uvr_choice,
+            "key_shift": key_shift_int,
+            "message": f"命中本地曲库「{display_title}」，跳过推理直接上传云端！",
+            "elapsed_sec": round(time.perf_counter() - t_total, 1),
+        })
+        mode_dir = "MSST-BS-RoFormer" if uvr_tag == "pro" else "VR-HP5"
+        stem_dir_c = os.path.join(STEM_DIR, mode_dir, cache_key)
+        _post_studio_async("rvc-done", {
+            "song_id": song_id,
+            "title": display_title,
+            "model_name": chosen_name,
+            "uvr_mode": uvr_choice,
+            "key_shift": key_shift_int,
+            "vocal_vol": float(vocal_vol or 0.0),
+            "inst_vol": float(inst_vol or 0.0),
+            "reverb": float(reverb_intensity if reverb_intensity is not None else 4.0),
+            "delay": float(delay_intensity or 0.0),
+            "file_path": repo_hit,
+            "elapsed_sec": round(time.perf_counter() - t_total, 1),
+            "stem_dir": stem_dir_c if os.path.isdir(stem_dir_c) else "",
+            "rvc_vocal_path": os.path.join(stem_dir_c, f"kotori_{model_tag}_k{key_shift_int}.wav"),
+            "cache_hit": True,
+        })
+        return repo_hit
 
     _log(
-        f"/convert start: song={song_id} model={chosen_name} key={key_shift_int} "
+        f"/convert start: song={display_title} ({song_id}) model={chosen_name} key={key_shift_int} "
         f"uvr={uvr_choice} v={vocal_vol} i={inst_vol} rev={reverb_intensity} dly={delay_intensity}"
     )
 
-    with _GPU_LOCK:
-        raw_audio = _ensure_audio_downloaded(song_id, cache_key)
-        stem_dir = _ensure_stems(raw_audio, cache_key, uvr_choice)
-        lead_wav = os.path.join(stem_dir, "01_original_lead_dry.wav")
+    def _emit_stage(stage: str, percent: int, msg: str) -> None:
+        _post_studio_async("rvc-progress", {
+            "stage": stage,
+            "percent": percent,
+            "song_id": song_id,
+            "title": display_title,
+            "model_name": chosen_name,
+            "uvr_mode": uvr_choice,
+            "key_shift": key_shift_int,
+            "message": msg,
+            "elapsed_sec": round(time.perf_counter() - t_total, 1),
+        })
 
-        rvc_vocal_wav = os.path.join(stem_dir, f"kotori_{model_tag}_k{key_shift_int}.wav")
-        if not (os.path.isfile(rvc_vocal_wav) and os.path.getsize(rvc_vocal_wav) > 1024):
-            _run_rvc_infer(lead_wav, rvc_vocal_wav, model_cfg, key_shift_int)
-        else:
-            _log(f"Using cached RVC vocal: {rvc_vocal_wav}")
+    try:
+        with _GPU_LOCK:
+            _emit_stage("downloading", 12, f"正在下载音频：{display_title}")
+            raw_audio = _ensure_audio_downloaded(song_id, cache_key)
+            _emit_stage("separating", 35, f"正在执行人声分离 ({uvr_choice})：{display_title}")
+            stem_dir = _ensure_stems(raw_audio, cache_key, uvr_choice)
+            lead_wav = os.path.join(stem_dir, "01_original_lead_dry.wav")
 
-        _mix_to_mp3(
-            stem_dir=stem_dir,
-            kotori_wav=rvc_vocal_wav,
-            mp3_out=mp3_out,
-            vocal_vol_db=float(vocal_vol or 0.0),
-            inst_vol_db=float(inst_vol or 0.0),
-            reverb_intensity=float(reverb_intensity if reverb_intensity is not None else 4.0),
-            delay_intensity=float(delay_intensity or 0.0),
-        )
-        _prune_old_outputs()
+            rvc_vocal_wav = os.path.join(stem_dir, f"kotori_{model_tag}_k{key_shift_int}.wav")
+            if not (os.path.isfile(rvc_vocal_wav) and os.path.getsize(rvc_vocal_wav) > 1024):
+                _emit_stage("rvc_infer", 72, f"正在用 {chosen_name} 进行 48kHz RVC 变声 (升调 {key_shift_int:+d})...")
+                _run_rvc_infer(lead_wav, rvc_vocal_wav, model_cfg, key_shift_int)
+            else:
+                _log(f"Using cached RVC vocal: {rvc_vocal_wav}")
 
-    _log(f"/convert COMPLETE in {time.perf_counter()-t_total:.1f}s -> {mp3_out}")
+            _emit_stage("mixing", 90, f"正在执行 48kHz 防削波混音与 192k 压制：{display_title}")
+            _mix_to_mp3(
+                stem_dir=stem_dir,
+                kotori_wav=rvc_vocal_wav,
+                mp3_out=mp3_out,
+                vocal_vol_db=float(vocal_vol or 0.0),
+                inst_vol_db=float(inst_vol or 0.0),
+                reverb_intensity=float(reverb_intensity if reverb_intensity is not None else 4.0),
+                delay_intensity=float(delay_intensity or 0.0),
+            )
+            _prune_old_outputs()
+    except Exception as exc:
+        _emit_stage("error", 0, f"翻唱失败：{exc}")
+        raise
+
+    total_dt = round(time.perf_counter() - t_total, 1)
+    _log(f"/convert COMPLETE in {total_dt:.1f}s -> {display_title} ({mp3_out})")
+    _post_studio_async("rvc-done", {
+        "song_id": song_id,
+        "title": display_title,
+        "model_name": chosen_name,
+        "uvr_mode": uvr_choice,
+        "key_shift": key_shift_int,
+        "vocal_vol": float(vocal_vol or 0.0),
+        "inst_vol": float(inst_vol or 0.0),
+        "reverb": float(reverb_intensity if reverb_intensity is not None else 4.0),
+        "delay": float(delay_intensity or 0.0),
+        "file_path": mp3_out,
+        "elapsed_sec": total_dt,
+        "stem_dir": stem_dir,
+        "rvc_vocal_path": rvc_vocal_wav,
+    })
     return mp3_out
 
 
@@ -484,9 +713,9 @@ def build_app() -> gr.Blocks:
     initial_models = show_model()
     default_model = initial_models[0] if initial_models else None
 
-    with gr.Blocks(title="神户小鸟 RVC v2 点歌翻唱后端 (7860)") as app:
-        gr.Markdown("# 神户小鸟 (Kotori) RVC v2 翻唱 API 后端")
-        gr.Markdown("支持网易云歌曲 ID / B 站 BV 号自动下载、人声分离、神户小鸟 48kHz RVC v2 翻唱与混音。")
+    with gr.Blocks(title="AI 角色 RVC v2 点歌翻唱后端 (7860)") as app:
+        gr.Markdown("# AI 角色 RVC v2 翻唱 API 后端")
+        gr.Markdown("支持网易云歌曲 ID / B 站 BV 号自动下载、本地曲库秒传、人声分离与 48kHz 防削波混音。")
 
         with gr.Row():
             with gr.Column():
