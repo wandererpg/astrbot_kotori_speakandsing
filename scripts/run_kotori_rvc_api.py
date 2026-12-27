@@ -62,16 +62,16 @@ BUILTIN_PRESETS = {
     "Kotori_V2_Pro.pth": {
         "pth": KOTORI_PTH,
         "index": KOTORI_INDEX,
-        "index_rate": 0.75,
-        "protect": 0.33,
+        "index_rate": 0.70,
+        "protect": 0.38,
         "volume_envelope": 0.25,
         "f0_method": "rmvpe",
     },
     "Kotori_V2_Soft.pth": {
         "pth": KOTORI_PTH,
         "index": KOTORI_INDEX,
-        "index_rate": 0.60,
-        "protect": 0.38,
+        "index_rate": 0.55,
+        "protect": 0.42,
         "volume_envelope": 0.25,
         "f0_method": "rmvpe",
     },
@@ -253,7 +253,7 @@ def _make_stereo_plate_ir(sr: int = SR, rt60: float = 1.25, predelay_ms: float =
     decay = np.exp(-6.907755 * t / max(rt60, 0.1))
     attack = np.minimum(1.0, t / 0.012)
     env = decay * attack
-    sos_bp = butter(2, [220.0, 6800.0], btype="bandpass", fs=sr, output="sos")
+    sos_bp = butter(2, [220.0, 5800.0], btype="bandpass", fs=sr, output="sos")
     ir_l = sosfiltfilt(sos_bp, rng.standard_normal(n).astype(np.float32)) * env
     ir_r = sosfiltfilt(sos_bp, rng.standard_normal(n).astype(np.float32)) * env
     pd = int(sr * predelay_ms / 1000.0)
@@ -337,15 +337,16 @@ def _mix_to_mp3(
     kot = kot[:n] if len(kot) >= n else np.pad(kot, (0, n - len(kot)))
     back = back[:n] if back.shape[0] >= n else np.pad(back, ((0, n - back.shape[0]), (0, 0)))
 
-    sos_hp = butter(4, 85.0, btype="highpass", fs=SR, output="sos")
-    kot_hp = sosfiltfilt(sos_hp, kot).astype(np.float32)
-    kot_comp = _soft_compress(kot_hp, SR, threshold_db=-18.0, ratio=2.2).astype(np.float32)
+    # Bandpass Kotori vocal (85 Hz - 14.5 kHz): removes sub-rumble and ultrasonic RVC fizz
+    sos_bp = butter(4, [85.0, 14500.0], btype="bandpass", fs=SR, output="sos")
+    kot_hp = sosfiltfilt(sos_bp, kot).astype(np.float32)
+    kot_comp = _soft_compress(kot_hp, SR, threshold_db=-18.0, ratio=2.0).astype(np.float32)
 
     ref_rms = _rms_active(ref_voc)
     kot_rms = _rms_active(kot_comp)
     v_db = max(-6.0, min(6.0, float(vocal_vol_db)))
     i_db = max(-6.0, min(6.0, float(inst_vol_db)))
-    gain = (ref_rms / kot_rms) * (10.0 ** ((0.6 + v_db) / 20.0))
+    gain = (ref_rms / kot_rms) * (10.0 ** ((0.4 + v_db) / 20.0))
     kot_matched = kot_comp * gain
 
     rev_val = max(0.0, min(10.0, float(reverb_intensity)))
@@ -354,11 +355,11 @@ def _mix_to_mp3(
         if rev_val <= 4.0:
             frac = rev_val / 4.0
             rt60 = 0.75 + 0.50 * frac
-            wet = 0.15 * frac
+            wet = 0.14 * frac
         else:
             frac = (rev_val - 4.0) / 6.0
             rt60 = 1.25 + 1.15 * frac
-            wet = 0.15 + 0.22 * frac
+            wet = 0.14 + 0.20 * frac
         ir = _make_stereo_plate_ir(sr=SR, rt60=rt60, predelay_ms=20.0)
         rev_l = fftconvolve(kot_matched, ir[:, 0], mode="full")[:n]
         rev_r = fftconvolve(kot_matched, ir[:, 1], mode="full")[:n]
@@ -370,8 +371,10 @@ def _mix_to_mp3(
         kot_stereo = kot_stereo + _apply_stereo_delay(kot_matched, SR, dly_val)
 
     inst_gain = 10.0 ** (i_db / 20.0)
-    backing_ratio = 0.30 if os.path.isfile(back_path) else 0.0
-    mixed = _soft_limit(ins * inst_gain + kot_stereo + back * backing_ratio * inst_gain, ceiling=0.912)
+    backing_ratio = 0.25 if os.path.isfile(back_path) else 0.0
+    # Safe bus headroom (-2.16 dBFS ceiling=0.78) prevents inter-sample clipping (>1.0) after MP3 encoding
+    raw_mix = ins * 0.88 * inst_gain + kot_stereo * 0.88 + back * backing_ratio * inst_gain
+    mixed = _soft_limit(raw_mix, ceiling=0.78)
 
     tmp_wav = mp3_out + ".tmp.wav"
     sf.write(tmp_wav, mixed, SR, subtype="PCM_16")
@@ -385,11 +388,13 @@ def _mix_to_mp3(
                 "-i",
                 tmp_wav,
                 "-ar",
-                "44100",
+                "48000",
                 "-codec:a",
                 "libmp3lame",
                 "-b:a",
-                "128k",
+                "192k",
+                "-q:a",
+                "0",
                 mp3_out,
             ],
             check=True,
@@ -412,7 +417,7 @@ def convert(
     model_dropdown: str = "Kotori_V2_Pro.pth",
     reverb_intensity: float = 4.0,
     delay_intensity: float = 0.0,
-    uvr_choice: str = UVR_FAST_LABEL,
+    uvr_choice: str = UVR_PRO_LABEL,
 ) -> str:
     t_total = time.perf_counter()
     if not song_name_src or not str(song_name_src).strip():
@@ -436,7 +441,7 @@ def convert(
     out_name = (
         f"{cache_key}_{model_tag}_k{key_shift_int}_{uvr_tag}"
         f"_v{float(vocal_vol):+.1f}_i{float(inst_vol):+.1f}"
-        f"_r{float(reverb_intensity):.1f}_d{float(delay_intensity):.1f}_128k.mp3"
+        f"_r{float(reverb_intensity):.1f}_d{float(delay_intensity):.1f}_192k_clean.mp3"
     )
     mp3_out = os.path.join(OUT_DIR, out_name)
 
@@ -504,9 +509,9 @@ def build_app() -> gr.Blocks:
                 )
                 uvr_model_choice = gr.Radio(
                     label="人声分离模型 (UVR)",
-                    choices=[UVR_FAST_LABEL, UVR_PRO_LABEL],
-                    value=UVR_FAST_LABEL,
-                    info="VR-HP5 快速低显存 (~15s)；MSST BS-Roformer 3-pass 录音室级分离",
+                    choices=[UVR_PRO_LABEL, UVR_FAST_LABEL],
+                    value=UVR_PRO_LABEL,
+                    info="MSST BS-Roformer：3-pass 录音室级无噪分离（默认推荐）；VR-HP5：快速草稿模式",
                 )
                 with gr.Row():
                     inp5 = gr.Slider(minimum=-12, maximum=12, value=0, step=1, label="歌曲人声升降调")
