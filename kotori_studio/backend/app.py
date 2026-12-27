@@ -34,10 +34,11 @@ from .paths import (
 from .process_mgr import proc_mgr
 from .server_config import server_cfg
 from .telemetry import telemetry_svc
+from .trainer_gsv import gsv_trainer, inspect_gsv_project, sanitize_exp_name, _project_paths
 from .trainer_rvc import inspect_dataset_folder, rvc_trainer
 from .ws_hub import ws_hub
 
-app = FastAPI(title="Voice Studio", version="1.2.0")
+app = FastAPI(title="Voice Studio", version="2.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -61,7 +62,7 @@ async def _on_shutdown() -> None:
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "app": "Voice Studio", "version": "1.2.0"}
+    return {"status": "ok", "app": "Voice Studio", "version": "2.0.0"}
 
 
 @app.websocket("/ws/live")
@@ -79,6 +80,7 @@ async def ws_live(ws: WebSocket):
                 "rvc_records": audio_monitor.list_rvc(50),
                 "active_rvc_job": audio_monitor.active_rvc_job,
                 "train_rvc": rvc_trainer.get_full_state(),
+                "train_gsv": gsv_trainer.get_full_state(),
                 "characters": char_mgr.list_characters(),
                 "kana_dict": kana_mgr.list_entries(),
             },
@@ -662,6 +664,160 @@ class PublishRVCBody(BaseModel):
 async def train_rvc_publish(body: PublishRVCBody):
     try:
         return await asyncio.to_thread(rvc_trainer.publish_experiment, body.model_name, body.alias, body.sync_cloud)
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+# ==================== Phase 2: GPT-SoVITS v5 Speaking Training Studio ====================
+
+@app.get("/api/train/gsv/state")
+async def train_gsv_state():
+    return gsv_trainer.get_full_state()
+
+
+@app.get("/api/train/gsv/project/{exp_name}")
+async def train_gsv_project(exp_name: str, version: str = "v5dev"):
+    try:
+        return await asyncio.to_thread(inspect_gsv_project, exp_name, version)
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/train/gsv/upload-raw")
+async def train_gsv_upload_raw(
+    exp_name: str = Form(...),
+    files: list[UploadFile] = File(...),
+):
+    safe = sanitize_exp_name(exp_name)
+    if not safe:
+        raise HTTPException(400, "项目名仅支持英文、数字、下划线和连字符")
+    p = _project_paths(safe)
+    os.makedirs(p["raw_dir"], exist_ok=True)
+    saved = 0
+    for f in files:
+        if not f.filename:
+            continue
+        out_p = os.path.join(p["raw_dir"], os.path.basename(f.filename))
+        with open(out_p, "wb") as out:
+            shutil.copyfileobj(f.file, out)
+        saved += 1
+    proj = await asyncio.to_thread(inspect_gsv_project, safe)
+    return {"ok": True, "saved": saved, "project": proj}
+
+
+class GSVImportFolderBody(BaseModel):
+    exp_name: str
+    folder: str
+
+
+@app.post("/api/train/gsv/import-folder")
+async def train_gsv_import_folder(body: GSVImportFolderBody):
+    try:
+        return await asyncio.to_thread(gsv_trainer.import_folder_to_raw, body.exp_name, body.folder)
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/train/gsv/preprocess-audio")
+async def train_gsv_preprocess_audio(payload: dict[str, Any]):
+    try:
+        return gsv_trainer.start_preprocess_audio(payload)
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/train/gsv/asr")
+async def train_gsv_asr(payload: dict[str, Any]):
+    try:
+        return gsv_trainer.start_asr(payload)
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/train/gsv/annotations/{exp_name}")
+async def train_gsv_get_annotations(exp_name: str):
+    try:
+        return await asyncio.to_thread(gsv_trainer.get_annotations, exp_name)
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+class GSVSaveAnnotationsBody(BaseModel):
+    rows: list[dict[str, Any]]
+    delete_removed_files: bool = False
+
+
+@app.post("/api/train/gsv/annotations/{exp_name}")
+async def train_gsv_save_annotations(exp_name: str, body: GSVSaveAnnotationsBody):
+    try:
+        return await asyncio.to_thread(
+            gsv_trainer.save_annotations, exp_name, body.rows, body.delete_removed_files
+        )
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/train/gsv/upload-list")
+async def train_gsv_upload_list(
+    exp_name: str = Form(...),
+    file: UploadFile = File(...),
+):
+    safe = sanitize_exp_name(exp_name)
+    if not safe:
+        raise HTTPException(400, "无效的项目名")
+    p = _project_paths(safe)
+    os.makedirs(p["asr_dir"], exist_ok=True)
+    raw = (await file.read()).decode("utf-8", errors="replace")
+    with open(p["list_path"], "w", encoding="utf-8") as f:
+        f.write(raw)
+    ann = await asyncio.to_thread(gsv_trainer.get_annotations, safe)
+    return {"ok": True, "count": len(ann["rows"]), "annotations": ann}
+
+
+@app.get("/api/train/gsv/clip/{exp_name}/{filename}")
+async def train_gsv_serve_clip(exp_name: str, filename: str):
+    path = gsv_trainer.resolve_clip_path(exp_name, filename)
+    if not path or not os.path.isfile(path):
+        raise HTTPException(404, "音频切片不存在")
+    ext = os.path.splitext(path)[1].lower()
+    mtype = "audio/wav" if ext == ".wav" else "audio/mpeg"
+    return FileResponse(path, media_type=mtype, filename=os.path.basename(path))
+
+
+@app.post("/api/train/gsv/start")
+async def train_gsv_start(payload: dict[str, Any]):
+    try:
+        return gsv_trainer.start_training(payload)
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/train/gsv/stop")
+async def train_gsv_stop():
+    return await asyncio.to_thread(gsv_trainer.stop_training)
+
+
+class GSVRegisterCharBody(BaseModel):
+    exp_name: str
+    display_name: str
+    subtitle: str = ""
+    version: str = "v5dev"
+    activate_now: bool = False
+    ref_filenames: list[str] | None = None
+
+
+@app.post("/api/train/gsv/register-character")
+async def train_gsv_register_char(body: GSVRegisterCharBody):
+    try:
+        return await asyncio.to_thread(
+            gsv_trainer.register_as_character,
+            body.exp_name,
+            body.display_name,
+            body.subtitle,
+            body.version,
+            body.activate_now,
+            body.ref_filenames,
+        )
     except Exception as exc:
         raise HTTPException(400, str(exc))
 

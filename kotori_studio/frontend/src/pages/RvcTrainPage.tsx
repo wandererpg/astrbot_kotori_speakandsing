@@ -36,6 +36,7 @@ interface Props {
   activeChar?: CharacterProfile;
   onRefresh: () => void;
   onOpenPlayground: () => void;
+  onSwitchToGsv?: () => void;
   onNotify: (msg: string, kind?: "ok" | "err") => void;
 }
 
@@ -99,6 +100,7 @@ export const RvcTrainPage: React.FC<Props> = ({
   activeChar,
   onRefresh,
   onOpenPlayground,
+  onSwitchToGsv,
   onNotify,
 }) => {
   const [modelName, setModelName] = useState("MyVoice_RVC_v2");
@@ -881,12 +883,22 @@ export const RvcTrainPage: React.FC<Props> = ({
               </div>
             </div>
           </div>
-          <button
-            onClick={openGsvWebUI}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-forest-600 hover:bg-forest-700 text-white text-xs font-semibold shadow-sm"
-          >
-            <ExternalLink className="w-3.5 h-3.5" /> 启动并打开 9874 说话训练面板
-          </button>
+          <div className="flex items-center gap-2">
+            {onSwitchToGsv && (
+              <button
+                onClick={onSwitchToGsv}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-forest-600 hover:bg-forest-700 text-white text-xs font-semibold shadow-sm"
+              >
+                <Sparkles className="w-3.5 h-3.5" /> 切换到原生 GPT-SoVITS v5 训练室
+              </button>
+            )}
+            <button
+              onClick={openGsvWebUI}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-forest-50 text-forest-800 border border-forest-200 text-xs font-semibold"
+            >
+              <ExternalLink className="w-3.5 h-3.5" /> 原版 9874 面板
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">

@@ -18,6 +18,7 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { MonitorPage } from "./pages/MonitorPage";
 import { PlaygroundPage } from "./pages/PlaygroundPage";
 import { RvcTrainPage } from "./pages/RvcTrainPage";
+import { GsvTrainPage } from "./pages/GsvTrainPage";
 import { AssetsPage } from "./pages/AssetsPage";
 import { BotHubPage, BotHubSubTab } from "./pages/BotHubPage";
 
@@ -35,6 +36,7 @@ const NAV_ITEMS: { key: TabKey; label: string; sub: string; icon: React.FC<any> 
 export default function App() {
   const { state, setState } = useStudioWS();
   const [tab, setTab] = useState<TabKey>("dashboard");
+  const [trainMode, setTrainMode] = useState<"gsv" | "rvc">("gsv");
   const [botHubSub, setBotHubSub] = useState<BotHubSubTab>("astrbot");
   const [toast, setToast] = useState<{ msg: string; kind: "ok" | "err" } | null>(null);
 
@@ -52,12 +54,13 @@ export default function App() {
 
   const refreshAll = async () => {
     try {
-      const [tts, rvc, chars, kana, tr, srv] = await Promise.all([
+      const [tts, rvc, chars, kana, tr, tg, srv] = await Promise.all([
         apiFetch("/api/audio/tts"),
         apiFetch("/api/audio/rvc"),
         apiFetch("/api/characters"),
         apiFetch("/api/kana"),
         apiFetch("/api/train/rvc/state"),
+        apiFetch("/api/train/gsv/state"),
         apiFetch("/api/server/config"),
       ]);
       setState((prev) => ({
@@ -67,6 +70,7 @@ export default function App() {
         characters: chars.characters || prev.characters,
         kanaDict: kana.entries || prev.kanaDict,
         trainRvc: tr || prev.trainRvc,
+        trainGsv: tg || prev.trainGsv,
         serverConfig: srv || prev.serverConfig,
       }));
     } catch {
@@ -152,7 +156,9 @@ export default function App() {
                       {item.key === "monitor" && state.activeRvcJob && (
                         <Disc3 className="w-3.5 h-3.5 text-ribbon-300 animate-spin" />
                       )}
-                      {item.key === "train" && state.trainRvc?.state?.status === "running" && (
+                      {item.key === "train" &&
+                        (state.trainRvc?.state?.status === "running" ||
+                          state.trainGsv?.state?.status === "running") && (
                         <span className="w-2 h-2 rounded-full bg-ribbon-400 animate-ping" />
                       )}
                       {item.key === "cloud" && state.serverConfig && !state.serverConfig.is_configured && (
@@ -306,14 +312,63 @@ export default function App() {
         )}
 
         {tab === "train" && (
-          <RvcTrainPage
-            trainRvc={state.trainRvc}
-            gpu={gpu}
-            activeChar={activeChar}
-            onRefresh={refreshAll}
-            onOpenPlayground={() => setTab("playground")}
-            onNotify={notify}
-          />
+          <div className="space-y-4">
+            {/* Dual-Mode Training Studio Switcher */}
+            <div className="glass-card rounded-2xl p-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex gap-1.5 flex-wrap">
+                <button
+                  onClick={() => setTrainMode("gsv")}
+                  className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 ${
+                    trainMode === "gsv"
+                      ? "bg-forest-600 text-white shadow-sm"
+                      : "text-forest-800 hover:bg-white/80"
+                  }`}
+                >
+                  <span>说话声音微调 (GPT-SoVITS v5)</span>
+                  {state.trainGsv?.state?.status === "running" && (
+                    <span className="w-2 h-2 rounded-full bg-ribbon-300 animate-ping" />
+                  )}
+                </button>
+                <button
+                  onClick={() => setTrainMode("rvc")}
+                  className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 ${
+                    trainMode === "rvc"
+                      ? "bg-ribbon-500 text-white shadow-sm"
+                      : "text-forest-800 hover:bg-white/80"
+                  }`}
+                >
+                  <span>歌唱音色训练 (RVC v2 48kHz)</span>
+                  {state.trainRvc?.state?.status === "running" && (
+                    <span className="w-2 h-2 rounded-full bg-white animate-ping" />
+                  )}
+                </button>
+              </div>
+              <span className="text-[11px] text-forest-700/75 px-2 hidden sm:inline">
+                说话模型与翻唱模型共用 8GB 显存守卫，全流程可视化引导
+              </span>
+            </div>
+
+            {trainMode === "gsv" ? (
+              <GsvTrainPage
+                trainGsv={state.trainGsv}
+                gpu={gpu}
+                onRefresh={refreshAll}
+                onOpenPlayground={() => setTab("playground")}
+                onOpenAssets={() => setTab("assets")}
+                onNotify={notify}
+              />
+            ) : (
+              <RvcTrainPage
+                trainRvc={state.trainRvc}
+                gpu={gpu}
+                activeChar={activeChar}
+                onRefresh={refreshAll}
+                onOpenPlayground={() => setTab("playground")}
+                onSwitchToGsv={() => setTrainMode("gsv")}
+                onNotify={notify}
+              />
+            )}
+          </div>
         )}
 
         {tab === "assets" && (

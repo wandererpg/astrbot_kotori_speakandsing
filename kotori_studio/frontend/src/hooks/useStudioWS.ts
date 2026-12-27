@@ -9,6 +9,7 @@ import {
   RVCRecord,
   ServerConfig,
   ServiceStatus,
+  TrainGSVFullState,
   TrainRVCFullState,
   TTSRecord,
 } from "../api";
@@ -34,6 +35,7 @@ export interface StudioLiveState {
   rvcRecords: RVCRecord[];
   activeRvcJob: ActiveRVCJob | null;
   trainRvc: TrainRVCFullState | null;
+  trainGsv: TrainGSVFullState | null;
   characters: CharacterProfile[];
   kanaDict: KanaEntry[];
 }
@@ -52,6 +54,7 @@ export function useStudioWS() {
     rvcRecords: [],
     activeRvcJob: null,
     trainRvc: null,
+    trainGsv: null,
     characters: [],
     kanaDict: [],
   });
@@ -97,6 +100,7 @@ export function useStudioWS() {
               rvcRecords: data.rvc_records || [],
               activeRvcJob: data.active_rvc_job || null,
               trainRvc: data.train_rvc || null,
+              trainGsv: data.train_gsv || null,
               characters: data.characters || [],
               kanaDict: data.kana_dict || [],
             }));
@@ -167,6 +171,30 @@ export function useStudioWS() {
               trainRvc: prev.trainRvc
                 ? { ...prev.trainRvc, logs: [...prev.trainRvc.logs.slice(-249), data] }
                 : prev.trainRvc,
+            }));
+          } else if (type === "train_gsv_status") {
+            setState((prev) => ({
+              ...prev,
+              trainGsv: prev.trainGsv ? { ...prev.trainGsv, state: data } : prev.trainGsv,
+            }));
+          } else if (type === "train_gsv_metric") {
+            setState((prev) => ({
+              ...prev,
+              trainGsv: prev.trainGsv
+                ? { ...prev.trainGsv, metrics: [...prev.trainGsv.metrics, data] }
+                : prev.trainGsv,
+            }));
+          } else if (type === "train_gsv_log") {
+            setState((prev) => ({
+              ...prev,
+              trainGsv: prev.trainGsv
+                ? { ...prev.trainGsv, logs: [...prev.trainGsv.logs.slice(-249), data] }
+                : prev.trainGsv,
+            }));
+          } else if (type === "train_gsv_projects") {
+            setState((prev) => ({
+              ...prev,
+              trainGsv: prev.trainGsv ? { ...prev.trainGsv, projects: data || [] } : prev.trainGsv,
             }));
           } else if (type === "kana_updated") {
             setState((prev) => ({ ...prev, kanaDict: data || [] }));

@@ -239,6 +239,77 @@ export interface TrainRVCFullState {
   experiments: RVCExperiment[];
 }
 
+export interface GSVAnnotationRow {
+  idx: number;
+  wav_path: string;
+  filename: string;
+  speaker: string;
+  lang: string;
+  text: string;
+  duration_sec: number;
+  exists: boolean;
+}
+
+export interface GSVProjectInfo {
+  exp_name: string;
+  paths: {
+    name: string;
+    root: string;
+    raw_dir: string;
+    clean_dir: string;
+    sliced_dir: string;
+    asr_dir: string;
+    list_path: string;
+    exp_log_dir: string;
+  };
+  raw: { exists: boolean; file_count: number; total_sec: number; total_min: number };
+  clean: { exists: boolean; file_count: number; total_sec: number; total_min: number };
+  sliced: { exists: boolean; file_count: number; total_sec: number; total_min: number };
+  annotations: { exists: boolean; path: string; total: number; valid: number };
+  features: { done_1a: boolean; done_1b: boolean; done_1c: boolean; all_ready: boolean };
+  weights: {
+    version: string;
+    latest_sovits: string;
+    latest_gpt: string;
+    sovits_count: number;
+    gpt_count: number;
+    sovits_size_mb: number;
+    gpt_size_mb: number;
+  };
+}
+
+export interface GSVMetricPoint {
+  phase: "sovits" | "gpt";
+  label: string;
+  epoch: number;
+  step: number;
+  loss: number | null;
+  acc: number | null;
+}
+
+export interface TrainGSVFullState {
+  state: {
+    status: string;
+    stage: string;
+    exp_name: string;
+    version: string;
+    run_mode?: string;
+    current_epoch: number;
+    total_epochs: number;
+    current_step: number;
+    latest_loss: number | null;
+    latest_acc: number | null;
+    message: string;
+    elapsed_sec: number;
+    auto_pause_tts: boolean;
+  };
+  metrics: GSVMetricPoint[];
+  logs: LogEntry[];
+  projects: GSVProjectInfo[];
+  pretrained_v5dev: { version: string; ready: boolean; checks: Record<string, boolean> };
+  pretrained_v5turbo: { version: string; ready: boolean; checks: Record<string, boolean> };
+}
+
 export async function apiFetch<T = any>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   if (!res.ok) {
