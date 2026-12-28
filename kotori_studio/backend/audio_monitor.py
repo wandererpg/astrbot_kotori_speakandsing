@@ -15,11 +15,20 @@ import soundfile as sf
 import soxr
 from scipy.signal import butter, fftconvolve, sosfiltfilt
 
-from .paths import COVERS_DIR, HISTORY_DB, RVC_CACHE_ROOT, SCRIPTS_DIR, SONG_META_PATH, TTS_HISTORY_DIR
+from .paths import (
+    BUNDLE_DIR,
+    COVERS_DIR,
+    HISTORY_DB,
+    RVC_CACHE_ROOT,
+    SCRIPTS_DIR,
+    SONG_META_PATH,
+    TTS_HISTORY_DIR,
+)
 from .ws_hub import ws_hub
 
-if SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, SCRIPTS_DIR)
+for _sp in (SCRIPTS_DIR, os.path.join(BUNDLE_DIR, "scripts")):
+    if os.path.isdir(_sp) and _sp not in sys.path:
+        sys.path.insert(0, _sp)
 
 from rvc_audio_source import beautify_local_filename, resolve_netease_batch, resolve_song_metadata
 

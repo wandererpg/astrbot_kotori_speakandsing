@@ -60,9 +60,42 @@ async def _on_shutdown() -> None:
 
 # ==================== Health & WebSocket ====================
 
+_shutdown_callback = None
+
+
+def set_shutdown_callback(cb) -> None:
+    global _shutdown_callback
+    _shutdown_callback = cb
+
+
 @app.get("/api/health")
 async def health():
     return {"status": "ok", "app": "Voice Studio", "version": "2.0.0"}
+
+
+class ShutdownBody(BaseModel):
+    stop_services: bool = False
+
+
+@app.post("/api/app/shutdown")
+async def app_shutdown(body: ShutdownBody):
+    def _do_exit():
+        time.sleep(0.35)
+        if body.stop_services:
+            try:
+                proc_mgr.stop_core_all()
+            except Exception:
+                pass
+        telemetry_svc.stop()
+        if callable(_shutdown_callback):
+            try:
+                _shutdown_callback()
+            except Exception:
+                pass
+        os._exit(0)
+
+    threading.Thread(target=_do_exit, daemon=True).start()
+    return {"ok": True, "message": "Voice Studio 后台正在安全退出..."}
 
 
 @app.websocket("/ws/live")
@@ -840,7 +873,8 @@ if os.path.isdir(FRONTEND_DIST):
 
 
 def run_server() -> None:
-    uvicorn.run(app, host=STUDIO_HOST, port=STUDIO_PORT, workers=1, log_level="warning")
+    # log_config=None avoids Uvicorn isatty() crashes in PyInstaller --noconsole GUI executables
+    uvicorn.run(app, host=STUDIO_HOST, port=STUDIO_PORT, workers=1, log_config=None)
 
 
 if __name__ == "__main__":

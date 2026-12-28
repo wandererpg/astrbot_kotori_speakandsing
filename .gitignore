@@ -11,6 +11,15 @@ studio_data/
 node_modules/
 kotori_studio/frontend/node_modules/
 
+# Build artifacts & packaged EXE releases (upload via GitHub Releases, never commit)
+.build_venv_studio/
+.pyinstaller_build/
+dist_exe/
+release/
+VoiceStudio/
+*.exe
+*.spec
+
 # Large model weights & datasets (GitHub 100MB limit)
 *.pth
 *.ckpt

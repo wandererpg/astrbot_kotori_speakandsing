@@ -8,7 +8,9 @@
 
 ## 零、Voice Studio 一体化本地桌面软件（推荐入口）
 
-双击项目根目录的 **`Start_Voice_Studio.vbs`**（零黑框独立窗口，基于 `127.0.0.1:8860` FastAPI + React，待机 0 VRAM）即可一站式控制全部流程：
+提供 **Windows 绿色免安装版 `VoiceStudio.exe`**（前往 [GitHub Releases](https://github.com/wandererpg/astrbot_kotori_speakandsing/releases) 下载 `VoiceStudio-v2.0.0-win64.zip` 解压后直接双击运行，自带系统托盘、独立桌面窗口、单实例防多开与「安全退出中控台」按钮，**无需本机预装 Node.js 或手动配置网页环境**）；开发者也可双击源码根目录的 `Start_Voice_Studio.vbs` 启动，或通过 `python kotori_studio/build_exe.py` 从源码自行重新构建 EXE。
+
+> 待机 0 VRAM，打开即可一站式管理全部本地算力与云端容器：
 
 1. **新用户零门槛绑定自己的服务器**：首次在全新机器启动时，软件自动弹出「绑定我的云服务器」向导，支持**一键生成免密 Ed25519 SSH 密钥**、**测试连接并自动探测 AstrBot/NapCat Docker 容器名**、一键复制云端 `GatewayPorts` 与防火墙规则，配置仅保存于本机 `studio_data/server_config.json`（已被 `.gitignore` 严格隔离，绝不上传 GitHub）。
 2. **内嵌集成 AstrBot 与 NapCat 面板**：SSH 双向隧道自动加密转发 `127.0.0.1:16185 -> 6185 (AstrBot)` 与 `127.0.0.1:16099 -> 6099 (NapCat)`，无需在云服务器公网暴露管理端口，即可直接在软件内操作两个后台，并支持一键复制 NapCat 登录 Token 与查看容器日志。
@@ -240,10 +242,18 @@ python core.py prerequisites --pretraineds-hifigan --models --no-exe
 
 ### 4. 离线高品质翻唱与 RVC 重训（进阶）
 - **单曲 3-Pass 离线制作**：
-  1. `D:\Anaconda\envs\GPTSoVits\python.exe scripts\separate_song_pro.py <原曲路径> <输出目录>`
-  2. `D:\Anaconda\envs\ApplioRVC\python.exe Applio-RVC\core.py infer --input-path <输出目录>\01_original_lead_dry.wav --output-path <输出目录>\03_kotori_lead.wav --pth-path Kotori_RVC_v2_Model\Kotori_RVC_v2_48k_250e_9250s.pth --index-path Kotori_RVC_v2_Model\Kotori_RVC_v2_48k.index --pitch 0 --index-rate 0.75 --protect 0.33 --f0-method rmvpe --export-format WAV`
-  3. `D:\Anaconda\envs\GPTSoVits\python.exe scripts\mix_cover_pro.py <输出目录> <歌名> <版本标记> <输出目录>\03_kotori_lead.wav 0.30`
+  1. `<Conda目录>\envs\GPTSoVits\python.exe scripts\separate_song_pro.py <原曲路径> <输出目录>`
+  2. `<Conda目录>\envs\ApplioRVC\python.exe Applio-RVC\core.py infer --input-path <输出目录>\01_original_lead_dry.wav --output-path <输出目录>\03_kotori_lead.wav --pth-path Kotori_RVC_v2_Model\Kotori_RVC_v2_48k_250e_9250s.pth --index-path Kotori_RVC_v2_Model\Kotori_RVC_v2_48k.index --pitch 0 --index-rate 0.75 --protect 0.33 --f0-method rmvpe --export-format WAV`
+  3. `<Conda目录>\envs\GPTSoVits\python.exe scripts\mix_cover_pro.py <输出目录> <歌名> <版本标记> <输出目录>\03_kotori_lead.wav 0.30`
 - **用小鸟 v5 生成 RVC 训练集**：运行 `scripts\generate_kotori_rvc_dataset.py`（自动生成 99 条多情绪 48 kHz 干声，总计约 10.4 分钟，可直接喂给 Applio 训练 48 kHz RVC v2 模型）。
+- **从源码自行打包 `VoiceStudio.exe`**：
+  ```powershell
+  # 推荐使用干净虚拟环境，避免将 PyTorch/CUDA 打包进桌面端（成品约 55~75 MB）
+  python -m venv .build_venv_studio
+  .\.build_venv_studio\Scripts\pip install fastapi "uvicorn[standard]" websockets python-multipart psutil pyyaml requests numpy scipy soundfile soxr gradio_client pillow pystray pyinstaller
+  .\.build_venv_studio\Scripts\python kotori_studio\build_exe.py
+  # 产物生成在 dist_exe\VoiceStudio\VoiceStudio.exe
+  ```
 
 ---
 

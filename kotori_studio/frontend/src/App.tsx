@@ -9,6 +9,7 @@ import {
   Flame,
   LayoutDashboard,
   Link2,
+  Power,
   Radio,
   Sparkles,
 } from "lucide-react";
@@ -203,6 +204,25 @@ export default function App() {
               </span>
             ))}
           </div>
+          <button
+            onClick={async () => {
+              const stopCore = window.confirm(
+                "确认关闭 Voice Studio 后台？\n\n点击「确定」：关闭中控台（并停止 9880 / 7860 / SSH 隧道）\n点击「取消」：暂不退出"
+              );
+              if (!stopCore) return;
+              try {
+                await apiPost("/api/app/shutdown", { stop_services: true });
+                notify("Voice Studio 正在安全退出...", "ok");
+                window.setTimeout(() => window.close(), 700);
+              } catch {
+                // ignore
+              }
+            }}
+            className="w-full mt-1 py-1.5 rounded-xl bg-white/80 hover:bg-rose-50 text-forest-700 hover:text-rose-600 border border-forest-900/10 flex items-center justify-center gap-1.5 text-[11px] font-sans font-medium transition-colors"
+            title="安全退出 Voice Studio 后台进程"
+          >
+            <Power className="w-3 h-3" /> 安全退出中控台
+          </button>
         </div>
       </aside>
 
