@@ -92,40 +92,43 @@ SR = 48000
 KOTORI_PTH = os.path.join(MODEL_DIR, "Kotori_RVC_v2_48k_250e_9250s.pth")
 KOTORI_INDEX = os.path.join(MODEL_DIR, "Kotori_RVC_v2_48k.index")
 
-# Built-in Kotori presets (high-note anti-crack vs high timbre fidelity vs natural ballad)
+# Built-in Kotori presets (high-note anti-crack/anti-metallic vs high timbre fidelity vs natural ballad)
 BUILTIN_PRESETS = {
     "Kotori_V2_HighNote.pth": {
         "pth": KOTORI_PTH,
         "index": KOTORI_INDEX,
-        "index_rate": 0.38,
-        "protect": 0.48,
+        "index_rate": 0.34,
+        "protect": 0.50,
         "volume_envelope": 0.45,
         "f0_method": "fcpe",
-        "f0_autotune": True,
-        "f0_autotune_strength": 0.15,
+        "f0_autotune": False,
+        "f0_autotune_strength": 0.0,
         "condition_input": True,
+        "top_hz": 12200.0,
     },
     "Kotori_V2_Pro.pth": {
         "pth": KOTORI_PTH,
         "index": KOTORI_INDEX,
-        "index_rate": 0.68,
-        "protect": 0.42,
+        "index_rate": 0.65,
+        "protect": 0.44,
         "volume_envelope": 0.35,
         "f0_method": "fcpe",
         "f0_autotune": False,
         "f0_autotune_strength": 0.0,
         "condition_input": True,
+        "top_hz": 12400.0,
     },
     "Kotori_V2_Soft.pth": {
         "pth": KOTORI_PTH,
         "index": KOTORI_INDEX,
-        "index_rate": 0.48,
-        "protect": 0.45,
+        "index_rate": 0.46,
+        "protect": 0.48,
         "volume_envelope": 0.40,
         "f0_method": "fcpe",
         "f0_autotune": False,
         "f0_autotune_strength": 0.0,
         "condition_input": True,
+        "top_hz": 12200.0,
     },
 }
 
@@ -185,24 +188,26 @@ def discover_models() -> dict[str, dict]:
         models["ShinkaiSora_HighNote.pth"] = {
             "pth": sora_pth,
             "index": sora_idx,
-            "index_rate": 0.38,
-            "protect": 0.48,
+            "index_rate": 0.25,
+            "protect": 0.50,
             "volume_envelope": 0.45,
-            "f0_method": "fcpe",
-            "f0_autotune": True,
-            "f0_autotune_strength": 0.15,
-            "condition_input": True,
-        }
-        models["ShinkaiSora_Pro.pth"] = {
-            "pth": sora_pth,
-            "index": sora_idx,
-            "index_rate": 0.65,
-            "protect": 0.42,
-            "volume_envelope": 0.35,
             "f0_method": "fcpe",
             "f0_autotune": False,
             "f0_autotune_strength": 0.0,
             "condition_input": True,
+            "top_hz": 10500.0,
+        }
+        models["ShinkaiSora_Pro.pth"] = {
+            "pth": sora_pth,
+            "index": sora_idx,
+            "index_rate": 0.42,
+            "protect": 0.48,
+            "volume_envelope": 0.38,
+            "f0_method": "fcpe",
+            "f0_autotune": False,
+            "f0_autotune_strength": 0.0,
+            "condition_input": True,
+            "top_hz": 10800.0,
         }
 
     if os.path.isdir(MODEL_DIR):
@@ -474,28 +479,41 @@ def _load_48k(path: str, mono: bool = False) -> np.ndarray:
     return x
 
 
-def _polish_rvc_vocal(kot: np.ndarray, sr: int = SR) -> np.ndarray:
-    """Studio anti-crack vocal polish: tight BP, dynamic 2.8-6.8kHz de-harsher, chest warmth, smooth comp."""
-    sos_bp = butter(4, [85.0, 13800.0], btype="bandpass", fs=sr, output="sos")
+def _polish_rvc_vocal(kot: np.ndarray, sr: int = SR, top_hz: float = 12200.0) -> np.ndarray:
+    """Studio anti-electronic / anti-crack vocal mastering:
+    - Silky top rolloff (10.5kHz for 22k-VITS-sourced models, 12.2kHz for native 48k models)
+    - Dual-band dynamic de-harsh (2.8-5.8kHz) + de-metallic/de-fizz (5.8-9.8kHz)
+    - Warm chest body (+2.0 dB around 180-480 Hz) + smooth leveling comp + warm analog glue
+    """
+    top_hz = max(8500.0, min(14000.0, float(top_hz)))
+    sos_bp = butter(4, [85.0, top_hz], btype="bandpass", fs=sr, output="sos")
     x = sosfiltfilt(sos_bp, kot).astype(np.float32)
-
-    # Dynamic De-Harsh / De-Crack (2.8-6.8 kHz): attenuates harsh high-note grit spikes only when needed
-    sos_harsh = butter(2, [2800.0, 6800.0], btype="bandpass", fs=sr, output="sos")
-    harsh = sosfiltfilt(sos_harsh, x).astype(np.float32)
-    sos_body = butter(2, [200.0, 1400.0], btype="bandpass", fs=sr, output="sos")
-    body = sosfiltfilt(sos_body, x).astype(np.float32)
 
     win = int(sr * 0.015)
     k = np.ones(win, dtype=np.float32) / win
-    e_h = np.sqrt(fftconvolve(harsh ** 2, k, mode="same").clip(1e-12))
+    sos_body = butter(2, [180.0, 1400.0], btype="bandpass", fs=sr, output="sos")
+    body = sosfiltfilt(sos_body, x).astype(np.float32)
     e_b = np.sqrt(fftconvolve(body ** 2, k, mode="same").clip(1e-12))
-    excess = np.maximum(0.0, (e_h / (e_b + 1e-4)) - 0.22)
-    att_db = -np.minimum(4.8, excess * 9.0)
-    x = x - harsh * (1.0 - (10.0 ** (att_db / 20.0)))
 
-    # Gentle chest-body warmth (+1.6 dB around 220-520 Hz) to cure thin/hollow high notes
-    sos_warm = butter(2, [220.0, 520.0], btype="bandpass", fs=sr, output="sos")
-    x = x + sosfiltfilt(sos_warm, x).astype(np.float32) * 0.20
+    # Band 1: Dynamic De-Harsh / De-Crack (2.8-5.8 kHz)
+    sos_b1 = butter(2, [2800.0, 5800.0], btype="bandpass", fs=sr, output="sos")
+    b1 = sosfiltfilt(sos_b1, x).astype(np.float32)
+    e_1 = np.sqrt(fftconvolve(b1 ** 2, k, mode="same").clip(1e-12))
+    att1 = -np.minimum(5.2, np.maximum(0.0, (e_1 / (e_b + 1e-4)) - 0.18) * 10.0)
+    x = x - b1 * (1.0 - (10.0 ** (att1 / 20.0)))
+
+    # Band 2: Dynamic De-Metallic / De-Fizz (5.8-9.8 kHz — eliminates robotic/VITS fizz!)
+    hi_cut = min(9800.0, top_hz - 400.0)
+    if hi_cut > 6200.0:
+        sos_b2 = butter(2, [5800.0, hi_cut], btype="bandpass", fs=sr, output="sos")
+        b2 = sosfiltfilt(sos_b2, x).astype(np.float32)
+        e_2 = np.sqrt(fftconvolve(b2 ** 2, k, mode="same").clip(1e-12))
+        att2 = -np.minimum(6.0, np.maximum(0.0, (e_2 / (e_b + 1e-4)) - 0.08) * 16.0)
+        x = x - b2 * (1.0 - (10.0 ** (att2 / 20.0)))
+
+    # Warm organic chest-body fullness (+2.0 dB around 180-480 Hz)
+    sos_warm = butter(2, [180.0, 480.0], btype="bandpass", fs=sr, output="sos")
+    x = x + sosfiltfilt(sos_warm, x).astype(np.float32) * 0.24
 
     # Smooth leveling compression + subtle analog warmth glue
     x = _soft_compress(x, sr, threshold_db=-18.0, ratio=2.4).astype(np.float32)
@@ -511,6 +529,7 @@ def _mix_to_mp3(
     inst_vol_db: float = 0.0,
     reverb_intensity: float = 4.0,
     delay_intensity: float = 0.0,
+    top_hz: float = 12200.0,
 ) -> str:
     t0 = time.perf_counter()
     ins = _load_48k(os.path.join(stem_dir, "02_instrumental.wav"), mono=False)
@@ -523,7 +542,7 @@ def _mix_to_mp3(
     kot = kot[:n] if len(kot) >= n else np.pad(kot, (0, n - len(kot)))
     back = back[:n] if back.shape[0] >= n else np.pad(back, ((0, n - back.shape[0]), (0, 0)))
 
-    kot_comp = _polish_rvc_vocal(kot, SR)
+    kot_comp = _polish_rvc_vocal(kot, SR, top_hz=top_hz)
 
     ref_rms = _rms_active(ref_voc)
     kot_rms = _rms_active(kot_comp)
@@ -814,6 +833,7 @@ def convert(
                 inst_vol_db=float(inst_vol or 0.0),
                 reverb_intensity=float(reverb_intensity if reverb_intensity is not None else 4.0),
                 delay_intensity=float(delay_intensity or 0.0),
+                top_hz=float(model_cfg.get("top_hz", 12200.0)),
             )
             _prune_old_outputs()
     except Exception as exc:

@@ -477,24 +477,36 @@ class AudioMonitorStore:
         kot = kot[:n] if len(kot) >= n else np.pad(kot, (0, n - len(kot)))
         back = back[:n] if back.shape[0] >= n else np.pad(back, ((0, n - back.shape[0]), (0, 0)))
 
-        # Studio anti-crack vocal polish: tight 85Hz-13.8kHz BP, dynamic 2.8-6.8kHz de-harsher, chest warmth, smooth comp
-        sos_bp = butter(4, [85.0, 13800.0], btype="bandpass", fs=SR, output="sos")
+        # Studio anti-electronic / anti-crack dual-band mastering
+        top_hz = 10500.0 if "sora" in str(rec.get("model_name") or "").lower() else 12200.0
+        sos_bp = butter(4, [85.0, top_hz], btype="bandpass", fs=SR, output="sos")
         kot_hp = sosfiltfilt(sos_bp, kot).astype(np.float32)
 
         win = int(SR * 0.015)
         k_win = np.ones(win, dtype=np.float32) / win
-        sos_harsh = butter(2, [2800.0, 6800.0], btype="bandpass", fs=SR, output="sos")
-        harsh = sosfiltfilt(sos_harsh, kot_hp).astype(np.float32)
-        sos_body = butter(2, [200.0, 1400.0], btype="bandpass", fs=SR, output="sos")
+        sos_body = butter(2, [180.0, 1400.0], btype="bandpass", fs=SR, output="sos")
         body = sosfiltfilt(sos_body, kot_hp).astype(np.float32)
-        e_h = np.sqrt(fftconvolve(harsh ** 2, k_win, mode="same").clip(1e-12))
         e_b = np.sqrt(fftconvolve(body ** 2, k_win, mode="same").clip(1e-12))
-        excess = np.maximum(0.0, (e_h / (e_b + 1e-4)) - 0.22)
-        att_db = -np.minimum(4.8, excess * 9.0)
-        kot_hp = kot_hp - harsh * (1.0 - (10.0 ** (att_db / 20.0)))
 
-        sos_warm = butter(2, [220.0, 520.0], btype="bandpass", fs=SR, output="sos")
-        kot_hp = kot_hp + sosfiltfilt(sos_warm, kot_hp).astype(np.float32) * 0.20
+        # Band 1: Dynamic De-Harsh / De-Crack (2.8-5.8 kHz)
+        sos_b1 = butter(2, [2800.0, 5800.0], btype="bandpass", fs=SR, output="sos")
+        b1 = sosfiltfilt(sos_b1, kot_hp).astype(np.float32)
+        e_1 = np.sqrt(fftconvolve(b1 ** 2, k_win, mode="same").clip(1e-12))
+        att1 = -np.minimum(5.2, np.maximum(0.0, (e_1 / (e_b + 1e-4)) - 0.18) * 10.0)
+        kot_hp = kot_hp - b1 * (1.0 - (10.0 ** (att1 / 20.0)))
+
+        # Band 2: Dynamic De-Metallic / De-Fizz (5.8-9.8 kHz)
+        hi_cut = min(9800.0, top_hz - 400.0)
+        if hi_cut > 6200.0:
+            sos_b2 = butter(2, [5800.0, hi_cut], btype="bandpass", fs=SR, output="sos")
+            b2 = sosfiltfilt(sos_b2, kot_hp).astype(np.float32)
+            e_2 = np.sqrt(fftconvolve(b2 ** 2, k_win, mode="same").clip(1e-12))
+            att2 = -np.minimum(6.0, np.maximum(0.0, (e_2 / (e_b + 1e-4)) - 0.08) * 16.0)
+            kot_hp = kot_hp - b2 * (1.0 - (10.0 ** (att2 / 20.0)))
+
+        # Warm chest body (+2.0 dB around 180-480 Hz)
+        sos_warm = butter(2, [180.0, 480.0], btype="bandpass", fs=SR, output="sos")
+        kot_hp = kot_hp + sosfiltfilt(sos_warm, kot_hp).astype(np.float32) * 0.24
 
         env = np.sqrt(fftconvolve(kot_hp ** 2, k_win, mode="same").clip(1e-12))
         env_db = 20.0 * np.log10(env + 1e-9)
