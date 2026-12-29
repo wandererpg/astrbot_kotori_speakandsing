@@ -274,27 +274,30 @@ api_v2.tts_handle = kotori_tts_handle
 
 @api_v2.APP.get("/health")
 async def health():
+    active_name, live_emos = _get_live_character()
     return JSONResponse(
         status_code=200,
         content={
             "status": "ok",
-            "model": "Kotori_V2_v5dev",
+            "model": active_name,
             "version": getattr(api_v2.tts_pipeline.configs, "version", "v5dev"),
-            "emotions": list(EMOTION_REFS.keys()),
+            "emotions": list(live_emos.keys()),
         },
     )
 
 
 def warmup_cuda_graph():
-    print("[Kotori API] Pre-warming CUDA Graph + FlashAttention (first-run compile)...", flush=True)
+    active_name, live_emos = _get_live_character()
+    print(f"[Voice API] Pre-warming CUDA Graph + FlashAttention ({active_name})...", flush=True)
     t0 = time.perf_counter()
-    ref_wav, ref_txt = EMOTION_REFS["daily"]
+    first_key = "daily" if "daily" in live_emos else next(iter(live_emos.keys()))
+    ref_wav, ref_txt, ref_lang = live_emos[first_key]
     warm_req = {
-        "text": "你好，小鸟语音服务已启动。",
+        "text": "你好，语音服务已启动。",
         "text_lang": "zh",
         "ref_audio_path": ref_wav,
         "prompt_text": ref_txt,
-        "prompt_lang": "all_ja",
+        "prompt_lang": ref_lang,
         "top_k": 10,
         "top_p": 0.82,
         "temperature": 0.72,

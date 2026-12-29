@@ -158,21 +158,61 @@ def _log(msg: str) -> None:
         print(text.encode("gbk", "replace").decode("gbk", "replace"), flush=True)
 
 
+def _find_matching_index(pth_path: str) -> str:
+    stem = os.path.splitext(os.path.basename(pth_path))[0]
+    base_no_steps = re.sub(r"_\d+e_\d+s$", "", stem)
+    for pat in (f"{stem}*.index", f"{base_no_steps}*.index"):
+        cands = sorted(glob.glob(os.path.join(MODEL_DIR, pat)), key=os.path.getmtime, reverse=True)
+        if cands:
+            return cands[0]
+    return ""
+
+
 def discover_models() -> dict[str, dict]:
     models = {}
+    handled_pths: set[str] = set()
     if os.path.isfile(KOTORI_PTH):
+        handled_pths.add(os.path.abspath(KOTORI_PTH))
         for name, cfg in BUILTIN_PRESETS.items():
             models[name] = dict(cfg)
+
+    # Auto-expose HighNote & Pro presets for Shinkai Sora when its trained weights exist
+    sora_pths = sorted(glob.glob(os.path.join(MODEL_DIR, "ShinkaiSora_RVC*.pth")), key=os.path.getmtime, reverse=True)
+    if sora_pths:
+        sora_pth = sora_pths[0]
+        sora_idx = _find_matching_index(sora_pth)
+        handled_pths.add(os.path.abspath(sora_pth))
+        models["ShinkaiSora_HighNote.pth"] = {
+            "pth": sora_pth,
+            "index": sora_idx,
+            "index_rate": 0.38,
+            "protect": 0.48,
+            "volume_envelope": 0.45,
+            "f0_method": "fcpe",
+            "f0_autotune": True,
+            "f0_autotune_strength": 0.15,
+            "condition_input": True,
+        }
+        models["ShinkaiSora_Pro.pth"] = {
+            "pth": sora_pth,
+            "index": sora_idx,
+            "index_rate": 0.65,
+            "protect": 0.42,
+            "volume_envelope": 0.35,
+            "f0_method": "fcpe",
+            "f0_autotune": False,
+            "f0_autotune_strength": 0.0,
+            "condition_input": True,
+        }
+
     if os.path.isdir(MODEL_DIR):
         for pth in sorted(glob.glob(os.path.join(MODEL_DIR, "*.pth"))):
-            bn = os.path.basename(pth)
-            if os.path.abspath(pth) == os.path.abspath(KOTORI_PTH):
+            if os.path.abspath(pth) in handled_pths:
                 continue
-            stem = os.path.splitext(bn)[0]
-            idx_cands = glob.glob(os.path.join(MODEL_DIR, f"{stem}*.index"))
+            bn = os.path.basename(pth)
             models[bn] = {
                 "pth": pth,
-                "index": idx_cands[0] if idx_cands else "",
+                "index": _find_matching_index(pth),
                 "index_rate": 0.58,
                 "protect": 0.45,
                 "volume_envelope": 0.40,
