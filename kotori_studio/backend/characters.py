@@ -110,6 +110,12 @@ class CharacterManager:
 
         gpt_list = _rel_glob("GPT_weights_v5dev", "*.ckpt") + _rel_glob("GPT_weights_v5turbo", "*.ckpt")
         sovits_list = _rel_glob("SoVITS_weights_v5dev", "*.pth") + _rel_glob("SoVITS_weights_v5turbo", "*.pth")
+        for base_sov in (
+            "GPT_SoVITS/pretrained_models/gsv-v5-pretrained/s2Gv5dev.pth",
+            "GPT_SoVITS/pretrained_models/gsv-v5-pretrained/s2Gv5turbo.pth",
+        ):
+            if os.path.isfile(os.path.join(GSV_DIR, base_sov)) and base_sov not in sovits_list:
+                sovits_list.append(base_sov)
         rvc_pths = [os.path.basename(p) for p in sorted(glob.glob(os.path.join(RVC_MODEL_DIR, "*.pth")))]
         rvc_idxs = [os.path.basename(p) for p in sorted(glob.glob(os.path.join(RVC_MODEL_DIR, "*.index")))]
         return {

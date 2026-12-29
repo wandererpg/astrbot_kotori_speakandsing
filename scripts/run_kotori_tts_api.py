@@ -115,6 +115,9 @@ def _get_live_character() -> tuple[str, dict[str, tuple[str, str, str]]]:
                     _char_cache["mtime"] = mt
                     _char_cache["name"] = active.get("name") or "神户小鸟"
                     _char_cache["emotions"] = emos
+                    _char_cache["cache_dit"] = active.get("cache_dit")
+                    _char_cache["cfg_rate"] = active.get("cfg_rate")
+                    _char_cache["sovits_weights"] = active.get("sovits_weights") or ""
             if _char_cache["emotions"]:
                 return _char_cache["name"], _char_cache["emotions"]
         except Exception:
@@ -230,19 +233,30 @@ async def kotori_tts_handle(req: dict, raw_streaming_mode=None):
             text = text.replace(src_w, kana_w)
     req["text"] = text
 
-    # 3. Apply Kotori V2 v5dev optimal defaults when caller omits v5 parameters
+    # 3. Apply per-character & v5dev optimal defaults when caller omits v5 parameters
     # Avoid cut5 splitting short QQ replies on commas (2x faster + no 2-char fragment glitches)
+    char_cache_dit = _char_cache.get("cache_dit")
+    char_cfg_rate = _char_cache.get("cfg_rate")
+    using_base_sovits = "pretrained_models" in str(_char_cache.get("sovits_weights") or "")
     if req.get("text_split_method") in (None, "", "cut5"):
         req["text_split_method"] = "cut2"
     if req.get("sample_steps") is None:
         req["sample_steps"] = 32
     if req.get("cfg_rate") is None:
-        req["cfg_rate"] = 0.85 if "ja" in text_lang else 0.78
-    # Keep Kotori V2 speed_factor locked at 1.0 to avoid metallic interpolation artifacts (e.g. from emotion presets)
+        if char_cfg_rate is not None:
+            req["cfg_rate"] = float(char_cfg_rate)
+        else:
+            req["cfg_rate"] = 0.85 if "ja" in text_lang else 0.78
+    # Keep speed_factor locked at 1.0 to avoid metallic interpolation artifacts (e.g. from emotion presets)
     req["speed_factor"] = 1.0
-    # Enable cache-dit DBCache auto speedup on 32-step v5dev unless caller explicitly set a mode
-    if req.get("cache_dit") in (None, "", "off"):
-        req["cache_dit"] = "auto"
+    # Use full 32-step CFM (cache_dit="off") when character configures it or uses zero-shot base SoVITS
+    if req.get("cache_dit") in (None, ""):
+        if char_cache_dit:
+            req["cache_dit"] = str(char_cache_dit)
+        elif using_base_sovits:
+            req["cache_dit"] = "off"
+        else:
+            req["cache_dit"] = "auto"
     # Keep Kotori V2 clean sampling if caller left generic API defaults (top_k=15, top_p=1, temp=1)
     if req.get("top_k") == 15 and req.get("top_p") == 1 and req.get("temperature") == 1:
         req["top_k"] = 10
