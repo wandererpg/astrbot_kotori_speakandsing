@@ -477,15 +477,30 @@ class AudioMonitorStore:
         kot = kot[:n] if len(kot) >= n else np.pad(kot, (0, n - len(kot)))
         back = back[:n] if back.shape[0] >= n else np.pad(back, ((0, n - back.shape[0]), (0, 0)))
 
-        sos_bp = butter(4, [85.0, 14500.0], btype="bandpass", fs=SR, output="sos")
+        # Studio anti-crack vocal polish: tight 85Hz-13.8kHz BP, dynamic 2.8-6.8kHz de-harsher, chest warmth, smooth comp
+        sos_bp = butter(4, [85.0, 13800.0], btype="bandpass", fs=SR, output="sos")
         kot_hp = sosfiltfilt(sos_bp, kot).astype(np.float32)
 
-        # Soft compress
         win = int(SR * 0.015)
-        env = np.sqrt(fftconvolve(kot_hp ** 2, np.ones(win, dtype=np.float32) / win, mode="same").clip(1e-12))
+        k_win = np.ones(win, dtype=np.float32) / win
+        sos_harsh = butter(2, [2800.0, 6800.0], btype="bandpass", fs=SR, output="sos")
+        harsh = sosfiltfilt(sos_harsh, kot_hp).astype(np.float32)
+        sos_body = butter(2, [200.0, 1400.0], btype="bandpass", fs=SR, output="sos")
+        body = sosfiltfilt(sos_body, kot_hp).astype(np.float32)
+        e_h = np.sqrt(fftconvolve(harsh ** 2, k_win, mode="same").clip(1e-12))
+        e_b = np.sqrt(fftconvolve(body ** 2, k_win, mode="same").clip(1e-12))
+        excess = np.maximum(0.0, (e_h / (e_b + 1e-4)) - 0.22)
+        att_db = -np.minimum(4.8, excess * 9.0)
+        kot_hp = kot_hp - harsh * (1.0 - (10.0 ** (att_db / 20.0)))
+
+        sos_warm = butter(2, [220.0, 520.0], btype="bandpass", fs=SR, output="sos")
+        kot_hp = kot_hp + sosfiltfilt(sos_warm, kot_hp).astype(np.float32) * 0.20
+
+        env = np.sqrt(fftconvolve(kot_hp ** 2, k_win, mode="same").clip(1e-12))
         env_db = 20.0 * np.log10(env + 1e-9)
         over_db = np.maximum(0.0, env_db - (-18.0))
-        kot_comp = (kot_hp * (10.0 ** (-over_db * (1.0 - 1.0 / 2.0) / 20.0))).astype(np.float32)
+        kot_comp = (kot_hp * (10.0 ** (-over_db * (1.0 - 1.0 / 2.4) / 20.0))).astype(np.float32)
+        kot_comp = (np.tanh(kot_comp * 1.12) / 1.12).astype(np.float32)
 
         def _rms_act(x: np.ndarray) -> float:
             m = np.mean(x, axis=1) if x.ndim > 1 else x

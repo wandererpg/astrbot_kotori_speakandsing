@@ -92,23 +92,40 @@ SR = 48000
 KOTORI_PTH = os.path.join(MODEL_DIR, "Kotori_RVC_v2_48k_250e_9250s.pth")
 KOTORI_INDEX = os.path.join(MODEL_DIR, "Kotori_RVC_v2_48k.index")
 
-# Built-in Kotori presets (high timbre fidelity vs natural emotional ballad)
+# Built-in Kotori presets (high-note anti-crack vs high timbre fidelity vs natural ballad)
 BUILTIN_PRESETS = {
+    "Kotori_V2_HighNote.pth": {
+        "pth": KOTORI_PTH,
+        "index": KOTORI_INDEX,
+        "index_rate": 0.38,
+        "protect": 0.48,
+        "volume_envelope": 0.45,
+        "f0_method": "fcpe",
+        "f0_autotune": True,
+        "f0_autotune_strength": 0.15,
+        "condition_input": True,
+    },
     "Kotori_V2_Pro.pth": {
         "pth": KOTORI_PTH,
         "index": KOTORI_INDEX,
-        "index_rate": 0.70,
-        "protect": 0.38,
-        "volume_envelope": 0.25,
-        "f0_method": "rmvpe",
+        "index_rate": 0.68,
+        "protect": 0.42,
+        "volume_envelope": 0.35,
+        "f0_method": "fcpe",
+        "f0_autotune": False,
+        "f0_autotune_strength": 0.0,
+        "condition_input": True,
     },
     "Kotori_V2_Soft.pth": {
         "pth": KOTORI_PTH,
         "index": KOTORI_INDEX,
-        "index_rate": 0.55,
-        "protect": 0.42,
-        "volume_envelope": 0.25,
-        "f0_method": "rmvpe",
+        "index_rate": 0.48,
+        "protect": 0.45,
+        "volume_envelope": 0.40,
+        "f0_method": "fcpe",
+        "f0_autotune": False,
+        "f0_autotune_strength": 0.0,
+        "condition_input": True,
     },
 }
 
@@ -156,10 +173,13 @@ def discover_models() -> dict[str, dict]:
             models[bn] = {
                 "pth": pth,
                 "index": idx_cands[0] if idx_cands else "",
-                "index_rate": 0.72,
-                "protect": 0.33,
-                "volume_envelope": 0.25,
-                "f0_method": "rmvpe",
+                "index_rate": 0.58,
+                "protect": 0.45,
+                "volume_envelope": 0.40,
+                "f0_method": "fcpe",
+                "f0_autotune": False,
+                "f0_autotune_strength": 0.0,
+                "condition_input": True,
             }
     return models
 
@@ -265,12 +285,48 @@ def _ensure_stems(raw_audio_path: str, cache_key: str, uvr_choice: str) -> str:
         return stem_dir
 
 
+def _condition_lead_for_rvc(src_wav: str, dst_wav: str) -> None:
+    """Pre-RVC vocal conditioning: clean 75Hz-11.5kHz BP, -54dB soft gate, gentle leveling.
+
+    Removes residual high-frequency cymbal/separation hiss and tames sudden belting spikes
+    before ContentVec/FCPE sees the vocal, preventing high-note crack and robotic buzz.
+    """
+    x, sr = sf.read(src_wav, dtype="float32")
+    if x.ndim > 1:
+        x = np.mean(x, axis=1)
+    sos = butter(4, [75.0, 11500.0], btype="bandpass", fs=sr, output="sos")
+    x = sosfiltfilt(sos, x).astype(np.float32)
+    win = max(64, int(sr * 0.020))
+    k = np.ones(win, dtype=np.float32) / win
+    env = np.sqrt(fftconvolve(x ** 2, k, mode="same").clip(1e-12))
+    env_db = 20.0 * np.log10(env + 1e-9)
+    gate = np.clip((env_db - (-54.0)) / 8.0, 0.0, 1.0)
+    over = np.maximum(0.0, env_db - (-16.0))
+    comp_db = -over * (1.0 - 1.0 / 2.2)
+    y = x * gate * (10.0 ** (comp_db / 20.0))
+    peak = float(np.max(np.abs(y))) + 1e-9
+    if peak > 0.85:
+        y = y * (0.85 / peak)
+    sf.write(dst_wav, y.astype(np.float32), sr, subtype="PCM_16")
+
+
 def _run_rvc_infer(lead_wav: str, out_wav: str, model_cfg: dict, key_shift: int) -> None:
+    actual_in = lead_wav
+    tmp_cond = ""
+    if model_cfg.get("condition_input", True):
+        tmp_cond = out_wav + ".cond_in.wav"
+        try:
+            _condition_lead_for_rvc(lead_wav, tmp_cond)
+            actual_in = tmp_cond
+        except Exception as exc:
+            _log(f"Warning: pre-RVC conditioning skipped ({exc})")
+            actual_in = lead_wav
+
     cmd = [
         APPLIO_PYTHON,
         os.path.join(APPLIO_DIR, "core.py"),
         "infer",
-        "--input-path", lead_wav,
+        "--input-path", actual_in,
         "--output-path", out_wav,
         "--pth-path", model_cfg["pth"],
         "--pitch", str(int(key_shift)),
@@ -281,9 +337,18 @@ def _run_rvc_infer(lead_wav: str, out_wav: str, model_cfg: dict, key_shift: int)
         "--export-format", "WAV",
         "--embedder-model", "contentvec",
     ]
+    if model_cfg.get("f0_autotune"):
+        cmd.extend(["--f0-autotune", "--f0-autotune-strength", str(float(model_cfg.get("f0_autotune_strength", 0.15)))])
     if model_cfg.get("index") and os.path.isfile(model_cfg["index"]):
         cmd.extend(["--index-path", model_cfg["index"]])
-    _run_subprocess(cmd, cwd=APPLIO_DIR, step_name="Applio-RVC-Infer")
+    try:
+        _run_subprocess(cmd, cwd=APPLIO_DIR, step_name="Applio-RVC-Infer")
+    finally:
+        if tmp_cond and os.path.exists(tmp_cond):
+            try:
+                os.remove(tmp_cond)
+            except OSError:
+                pass
 
 
 # ==================== Studio 48 kHz Mixing ====================
@@ -369,6 +434,35 @@ def _load_48k(path: str, mono: bool = False) -> np.ndarray:
     return x
 
 
+def _polish_rvc_vocal(kot: np.ndarray, sr: int = SR) -> np.ndarray:
+    """Studio anti-crack vocal polish: tight BP, dynamic 2.8-6.8kHz de-harsher, chest warmth, smooth comp."""
+    sos_bp = butter(4, [85.0, 13800.0], btype="bandpass", fs=sr, output="sos")
+    x = sosfiltfilt(sos_bp, kot).astype(np.float32)
+
+    # Dynamic De-Harsh / De-Crack (2.8-6.8 kHz): attenuates harsh high-note grit spikes only when needed
+    sos_harsh = butter(2, [2800.0, 6800.0], btype="bandpass", fs=sr, output="sos")
+    harsh = sosfiltfilt(sos_harsh, x).astype(np.float32)
+    sos_body = butter(2, [200.0, 1400.0], btype="bandpass", fs=sr, output="sos")
+    body = sosfiltfilt(sos_body, x).astype(np.float32)
+
+    win = int(sr * 0.015)
+    k = np.ones(win, dtype=np.float32) / win
+    e_h = np.sqrt(fftconvolve(harsh ** 2, k, mode="same").clip(1e-12))
+    e_b = np.sqrt(fftconvolve(body ** 2, k, mode="same").clip(1e-12))
+    excess = np.maximum(0.0, (e_h / (e_b + 1e-4)) - 0.22)
+    att_db = -np.minimum(4.8, excess * 9.0)
+    x = x - harsh * (1.0 - (10.0 ** (att_db / 20.0)))
+
+    # Gentle chest-body warmth (+1.6 dB around 220-520 Hz) to cure thin/hollow high notes
+    sos_warm = butter(2, [220.0, 520.0], btype="bandpass", fs=sr, output="sos")
+    x = x + sosfiltfilt(sos_warm, x).astype(np.float32) * 0.20
+
+    # Smooth leveling compression + subtle analog warmth glue
+    x = _soft_compress(x, sr, threshold_db=-18.0, ratio=2.4).astype(np.float32)
+    x = (np.tanh(x * 1.12) / 1.12).astype(np.float32)
+    return x
+
+
 def _mix_to_mp3(
     stem_dir: str,
     kotori_wav: str,
@@ -389,10 +483,7 @@ def _mix_to_mp3(
     kot = kot[:n] if len(kot) >= n else np.pad(kot, (0, n - len(kot)))
     back = back[:n] if back.shape[0] >= n else np.pad(back, ((0, n - back.shape[0]), (0, 0)))
 
-    # Bandpass Kotori vocal (85 Hz - 14.5 kHz): removes sub-rumble and ultrasonic RVC fizz
-    sos_bp = butter(4, [85.0, 14500.0], btype="bandpass", fs=SR, output="sos")
-    kot_hp = sosfiltfilt(sos_bp, kot).astype(np.float32)
-    kot_comp = _soft_compress(kot_hp, SR, threshold_db=-18.0, ratio=2.0).astype(np.float32)
+    kot_comp = _polish_rvc_vocal(kot, SR)
 
     ref_rms = _rms_active(ref_voc)
     kot_rms = _rms_active(kot_comp)
@@ -512,8 +603,8 @@ def _find_local_repo_hit(
 
     model_family = model_tag.split("_")[0].lower()
 
-    # 3a) Check curated local covers/ directory (e.g. covers/Algernon_Kotori/, covers/TodokanaiKoi_Kotori/)
-    if key_shift_int == 0 and os.path.isdir(COVERS_DIR):
+    # 3a) Check curated local covers/ directory (skip when user explicitly picked HighNote anti-crack preset)
+    if key_shift_int == 0 and "highnote" not in model_tag.lower() and os.path.isdir(COVERS_DIR):
         cover_hits: list[str] = []
         for fp in glob.glob(os.path.join(COVERS_DIR, "*", "*.mp3")):
             if not os.path.isfile(fp) or os.path.getsize(fp) < 64 * 1024:

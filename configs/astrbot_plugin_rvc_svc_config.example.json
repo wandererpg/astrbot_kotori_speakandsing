@@ -6,6 +6,7 @@
   "timeout": 30,
   "inference_timeout": 420,
   "rvc_models_keywords": [
+    "Kotori_V2_HighNote.pth|||神户小鸟(高音稳态)",
     "Kotori_V2_Pro.pth|||神户小鸟(高还原)",
     "Kotori_V2_Soft.pth|||神户小鸟(自然抒情)"
   ],
